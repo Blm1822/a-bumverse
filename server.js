@@ -16,7 +16,6 @@ import { rankAlbums, hasStrongMatch, matchScore, publicAlbum } from './searchRan
 import { getUpcomingShows } from './seatgeek.js';
 import { searchSetlists } from './setlistfm.js';
 import { startSocialPoster } from './socialPoster.js';
-import { buildEpisodeScript, postWeeklyEpisode, startWeeklyPoster } from './weeklyEpisode.js';
 import { buildDailyShort, startYoutubePoster, renderShort, tributeScript, alreadyTributed, recordShortPosted } from './youtubeShort.js';
 import { setArtistLifespan, artistAlbumCoversForRetrospective, artistImages } from './db.js';
 import { startWikidataDeathCheck, checkForDeaths } from './wikidataDeaths.js';
@@ -1387,28 +1386,6 @@ app.get('/admin/upload-test-short', requireAnalyticsAuth, async (req, res) => {
 // Optional: mbid= (if the name matches more than one person), privacy=private
 // (upload to your Studio only), dry=1 (download the video, don't upload),
 // force=1 (post even if a tribute already went out).
-// Weekly long-form episode ("This Week in Music History").
-//   /admin/weekly            preview this week's script as JSON (no video, no upload)
-//   /admin/weekly?post=1     render and upload it (unlisted unless privacy=public|private)
-// Optional: date=YYYY-MM-DD (any day in the week to build), force=1 (post again).
-app.get('/admin/weekly', requireAnalyticsAuth, async (req, res) => {
-  const q = req.query;
-  const now = /^\d{4}-\d{2}-\d{2}$/.test(String(q.date || '')) ? new Date(`${q.date}T15:00:00Z`) : new Date();
-  try {
-    if (!q.post) {
-      const script = await buildEpisodeScript(now);
-      if (!script) return res.json({ empty: true });
-      const words = script.segments.reduce((a, s) => a + s.narration.split(/\s+/).length, 0);
-      return res.json({ ...script, words, estimatedMinutes: Math.round((words / 150) * 10) / 10, narrationCharacters: script.segments.reduce((a, s) => a + s.narration.length, 0) });
-    }
-    req.setTimeout?.(15 * 60 * 1000);
-    const privacy = ['public', 'private', 'unlisted'].includes(q.privacy) ? q.privacy : undefined;
-    res.json(await postWeeklyEpisode({ now, privacy, force: !!q.force }));
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
 app.get('/admin/tribute', requireAnalyticsAuth, async (req, res) => {
   const q = req.query;
   const died = String(q.died || '');
@@ -1543,7 +1520,6 @@ app.listen(PORT, () => {
   setInterval(reclass, 15 * 60000).unref();
   startSongCreditsRefresh();
   if (process.env.YOUTUBE_SHORTS === 'on') startYoutubePoster();
-  if (process.env.YOUTUBE_WEEKLY === 'on') startWeeklyPoster();
   else console.log('YouTube Shorts poster paused (set YOUTUBE_SHORTS=on to enable)');
   startWikidataDeathCheck();
 });

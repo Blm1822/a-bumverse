@@ -16,9 +16,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { inMemoriam, onThisDayAlbumsForSocial, trendingAlbumsForSocial, hasPostedToday, hasPostedAboutItem, recordSocialPost, artistAlbumCoversForRetrospective, peopleForShort, albumsForCreditsShort, artistImages, getArtistLocal, getAlbumLocal, getPersonCredits, albumViewCounts } from './db.js';
+import { inMemoriam, onThisDayAlbumsForSocial, trendingAlbumsForSocial, hasPostedToday, hasPostedAboutItem, recordSocialPost, artistAlbumCoversForRetrospective, peopleForShort, albumsForCreditsShort, artistImages, getArtistLocal, getAlbumLocal, getPersonCredits } from './db.js';
 import { personCreditGroups, summarizeCredits } from './credits.js';
-import { rankAlbums } from './weeklyEpisode.js';
 import { personShort, albumShort, rotation } from './shortScripts.js';
 import { synthesizeSpeech } from './elevenlabs.js';
 import { renderVideo, getAudioDurationSeconds } from './video.js';
@@ -90,12 +89,10 @@ function onThisDayScript() {
   // Classical excluded (see the matching note in socialPoster.js's
   // onThisDayPost()) - not filtered on the site's own On This Day page,
   // only here.
-  // The most recognisable album released on this date (seed-list artists and
-  // what visitors look at most), not just the newest: a 2004 Japanese single
-  // drew a fraction of what a classic does.
-  const albums = onThisDayAlbumsForSocial(60).filter((a) => a.coverArtUrl && (!a.type || a.type === 'Album'));
-  const album = rankAlbums(albums, albumViewCounts(albums.map((a) => a.id))).find((a) => !hasPostedAboutItem('on_this_day_yt', a.id));
-  if (!album) return null;
+  const albums = onThisDayAlbumsForSocial(10);
+  if (!albums.length) return null;
+  const album = albums[albums.length - 1];
+  if (hasPostedAboutItem('on_this_day_yt', album.id)) return null;
   const imageUrls = [album.coverArtUrl].filter(Boolean);
   // Same reasoning as inMemoriamScript() above - fall through to Trending
   // rather than dead-ending on a coverless pick.
