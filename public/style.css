@@ -959,3 +959,24 @@ a.credit-tab { text-decoration: none; display: inline-block; }
 .song-filter { width: 100%; max-width: 420px; margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
 .song-credits .song-title { font-weight: 600; }
 .song-credits .also-on { color: var(--muted); font-size: 0.85em; }
+
+/* Song credit pages: /album/:id/track/:n highlights that row. */
+.tracks tr.track-focus td { background: rgba(167, 139, 250, 0.16); }
+.tracks .song-link { color: inherit; text-decoration: underline; text-decoration-color: rgba(167, 139, 250, 0.5); text-underline-offset: 3px; }
+
+/* "Share these credits" on musician pages */
+.share-credits-btn { margin-top: 10px; background: #a78bfa; color: #14101f; border: 0; border-radius: 999px; padding: 8px 16px; font-weight: 700; cursor: pointer; }
+.share-modal { position: fixed; inset: 0; z-index: 1000; background: rgba(8, 6, 14, 0.78); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.share-sheet { position: relative; width: 100%; max-width: 420px; max-height: 92vh; overflow-y: auto; background: #1c1730; border: 1px solid #3a3157; border-radius: 16px; padding: 20px; color: #ece8f6; }
+.share-sheet h2 { margin: 0 32px 4px 0; font-size: 20px; }
+.share-hint { margin: 0 0 12px; color: #9b95b4; font-size: 13px; }
+.share-card { display: block; width: 100%; aspect-ratio: 4 / 5; border-radius: 10px; background: #14101f; object-fit: cover; }
+.share-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 12px; }
+.share-actions > * { text-align: center; background: #2a2342; color: #ece8f6; border: 1px solid #3a3157; border-radius: 10px; padding: 10px 6px; font-weight: 700; font-size: 14px; cursor: pointer; text-decoration: none; }
+.share-actions #share-native { background: #a78bfa; color: #14101f; border-color: #a78bfa; }
+.share-close { position: absolute; top: 10px; right: 12px; background: none; border: 0; color: #9b95b4; font-size: 26px; cursor: pointer; }
+.share-badge { margin-top: 14px; font-size: 14px; }
+.share-badge summary { cursor: pointer; color: #c4b5fd; font-weight: 700; }
+.share-badge img { display: block; margin: 10px 0; }
+.share-badge textarea { width: 100%; box-sizing: border-box; background: #14101f; color: #d8d0e8; border: 1px solid #3a3157; border-radius: 8px; font: 12px monospace; padding: 8px; }
+.share-badge button { margin-top: 6px; background: #2a2342; color: #ece8f6; border: 1px solid #3a3157; border-radius: 8px; padding: 6px 12px; cursor: pointer; }

@@ -5,9 +5,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { searchLocal, countSearchLocal, getAlbumLocal, albumExists, upsertArtist, upsertAlbum, setAlbumCredits, markEnriched, markSongCredits, stats, recentlyAdded, listArtists, getArtistLocal, setArtistBio, sitemapAlbums, sitemapArtists, logPageView, analyticsSummary, featuredArtist, trendingSearches, decadeCounts, albumsByDecade, countAlbumsByDecade, listArtistsPage, countArtistsWithAlbums, recentlyAddedPage, genreCounts, albumsByGenre, similarAlbums, similarArtists, randomAlbumId, trendingAlbums, topRatedAlbums, createUser, getUserByUsername, createSession, getSessionUser, deleteSession, upsertReview, deleteReview, getUserReviewForAlbum, albumRatingSummary, getReviewsForAlbum, countReviewsForAlbum, getPublicUser, getReviewsByUser, countReviewsByUser, recentReviews, onThisDayAlbums, countOnThisDayAlbums, inMemoriam, countInMemoriam, updatePasswordHash, setRecoveryCodeHash, deleteSessionsForUser, deleteOtherSessionsForUser, addToWatchlist, removeFromWatchlist, isInWatchlist, getWatchlistAlbums, countWatchlistAlbums, getWatchlistArtists, countWatchlistArtists, getAppState, setAppState, findArtistsByName, logEvent, goalSummary, getPersonCredits, creditsFetchedAt, findArtistByExactName, searchPeople, collaboratorsFor, artistIdsByExactNames, browsePeople, countPeople, PEOPLE_ROLES, songsForPerson, isBotTraffic, reclassifyBotTraffic } from './db.js';
+import { searchLocal, countSearchLocal, getAlbumLocal, albumExists, upsertArtist, upsertAlbum, setAlbumCredits, markEnriched, markSongCredits, stats, recentlyAdded, listArtists, getArtistLocal, setArtistBio, sitemapAlbums, sitemapArtists, logPageView, analyticsSummary, featuredArtist, trendingSearches, decadeCounts, albumsByDecade, countAlbumsByDecade, listArtistsPage, countArtistsWithAlbums, recentlyAddedPage, genreCounts, albumsByGenre, similarAlbums, similarArtists, randomAlbumId, trendingAlbums, topRatedAlbums, createUser, getUserByUsername, createSession, getSessionUser, deleteSession, upsertReview, deleteReview, getUserReviewForAlbum, albumRatingSummary, getReviewsForAlbum, countReviewsForAlbum, getPublicUser, getReviewsByUser, countReviewsByUser, recentReviews, onThisDayAlbums, countOnThisDayAlbums, inMemoriam, countInMemoriam, updatePasswordHash, setRecoveryCodeHash, deleteSessionsForUser, deleteOtherSessionsForUser, addToWatchlist, removeFromWatchlist, isInWatchlist, getWatchlistAlbums, countWatchlistAlbums, getWatchlistArtists, countWatchlistArtists, getAppState, setAppState, findArtistsByName, logEvent, goalSummary, getPersonCredits, creditsFetchedAt, findArtistByExactName, searchPeople, collaboratorsFor, artistIdsByExactNames, browsePeople, countPeople, PEOPLE_ROLES, songsForPerson, isBotTraffic, reclassifyBotTraffic, directBreakdown, sitemapSongs, outreachCandidates, shareCounts as db_shareCounts } from './db.js';
 import { buildHome } from './home.js';
-import { summarizeCredits, creditsDescription, creditsTitle, creditsHtml, personSummary, personTitle, personDescription, personHtml, personCreditGroups, knownFor } from './credits.js';
+import { personCard, badgeSvg } from './cards.js';
+import { summarizeCredits, creditsDescription, creditsTitle, creditsHtml, personSummary, personTitle, personDescription, personHtml, personCreditGroups, knownFor, songHasPage, songTitle, songDescription, songHtml } from './credits.js';
 import { searchReleaseGroups, searchAlbumsByTitle, getAlbumDetail, searchArtist, mbFetch } from './mb.js';
 import { importNotableDeaths } from './notableDeaths.js';
 import { prioritizePerson, startPersonEnricher } from './personCredits.js';
@@ -920,6 +921,63 @@ app.get('/album/:mbid', (req, res) => {
   }));
 });
 
+// Share image and website badge for a musician's credits (cards.js).
+app.get('/card/artist/:mbid.png', async (req, res) => {
+  const artist = MBID_RE.test(req.params.mbid) ? getArtistLocal(req.params.mbid) : null;
+  if (!artist || artist.type === 'Group') return res.status(404).send('not found');
+  withPersonCredits(artist, req);
+  try {
+    const file = await personCard(artist.id, { name: artist.name, summary: personSummary(artist), imageUrl: artistImages([artist.id], 1)[0] || null });
+    res.set('Cache-Control', 'public, max-age=86400').type('png').sendFile(file);
+  } catch (err) {
+    console.error('card failed', artist.id, err.message);
+    res.status(500).send('could not draw the card');
+  }
+});
+app.get('/badge/artist/:mbid.svg', (req, res) => {
+  const artist = MBID_RE.test(req.params.mbid) ? getArtistLocal(req.params.mbid) : null;
+  if (!artist) return res.status(404).send('not found');
+  withPersonCredits(artist, req);
+  res.set('Cache-Control', 'public, max-age=86400').type('image/svg+xml').send(badgeSvg(personSummary(artist).nCredits));
+});
+
+// One song's credits (a track with 2+ credited people); everything else goes to the album.
+app.get('/album/:mbid/track/:pos', (req, res) => {
+  logView(req, null);
+  const album = MBID_RE.test(req.params.mbid) ? getAlbumLocal(req.params.mbid) : null;
+  if (!album) return res.sendFile(indexHtmlPath);
+  const track = (album.tracks || []).find((t) => String(t.position) === String(req.params.pos));
+  if (!track || !songHasPage(track)) return res.redirect(301, `/album/${album.id}`);
+  const base = `${req.protocol}://${req.get('host')}`;
+  const primaryArtist = (album.artists || [])[0];
+  const crumbs = [
+    ...(primaryArtist ? [{ name: primaryArtist.name, path: `/artist/${primaryArtist.id}` }] : []),
+    { name: album.title, path: `/album/${album.id}` },
+    { name: track.title, path: `/album/${album.id}/track/${track.position}` },
+  ];
+  const person = (p) => ({ '@type': 'Person', name: p.name, ...(p.mbid ? { url: `${base}/artist/${p.mbid}` } : {}) });
+  const ld = {
+    '@context': 'https://schema.org',
+    '@type': 'MusicRecording',
+    name: track.title,
+    url: `${base}/album/${album.id}/track/${track.position}`,
+    byArtist: (album.artists || []).map((a) => ({ '@type': 'MusicGroup', name: a.name })),
+    inAlbum: { '@type': 'MusicAlbum', name: album.title, url: `${base}/album/${album.id}` },
+    duration: isoDuration(track.length),
+    recordingOf: (track.writers || []).length ? { '@type': 'MusicComposition', name: track.title, composer: track.writers.map(person) } : undefined,
+    contributor: (track.performers || []).slice(0, 30).map(person),
+  };
+  res.send(renderIndexWithMeta(req, {
+    title: track.title,
+    description: songDescription(album, track),
+    image: album.coverArtUrl,
+    jsonLd: [ld, breadcrumbJsonLd(req, crumbs)],
+    ogType: 'music.song',
+    fullTitle: songTitle(album, track),
+    bodyHtml: songHtml(album, track),
+  }));
+});
+
 // Full-career credit groups (personCredits.js): from MusicBrainz relationships once fetched,
 // else from albums already on the site. Opening a not-yet-filled person moves them to the
 // front of the background queue.
@@ -1200,7 +1258,24 @@ app.get('/search', (req, res) => {
 // Sitemap index + chunks: Google reads at most 50,000 URLs per sitemap file, and the
 // catalog (artists + albums) can pass that. /sitemap.xml lists the chunk files.
 const SITEMAP_CHUNK = 40000;
+// Built at most every 6 hours: song pages made the list big enough that
+// rebuilding it on every crawler request would hold up the whole server.
+// Requests always get the last list; a stale one is rebuilt a moment later,
+// outside the request, so a crawler can never make a visitor wait on it.
+let sitemapCache = { at: 0, base: '', list: [] };
+let sitemapRebuild = null;
 function sitemapUrlEntries(base) {
+  if (!sitemapCache.list.length || sitemapCache.base !== base) {
+    sitemapCache = { at: Date.now(), base, list: buildSitemapEntries(base) };
+  } else if (Date.now() - sitemapCache.at > 6 * 3600 * 1000 && !sitemapRebuild) {
+    sitemapRebuild = setTimeout(() => {
+      try { sitemapCache = { at: Date.now(), base, list: buildSitemapEntries(base) }; } catch (err) { console.error('sitemap rebuild failed', err.message); }
+      sitemapRebuild = null;
+    }, 1000);
+  }
+  return sitemapCache.list;
+}
+function buildSitemapEntries(base) {
   // Every browse/category page plus every artist and album. Category pages catch timely
   // searches (In Memoriam right after a death) and evergreen decade/genre queries.
   const staticPages = ['/', '/people', '/people?role=producer', '/people?role=songwriter', '/people?role=performer', '/people?role=engineering',
@@ -1211,6 +1286,7 @@ function sitemapUrlEntries(base) {
   // people whose full career was just filled in carry a lastmod, so Google re-reads them
   for (const a of sitemapArtists()) out.push({ loc: `${base}/artist/${a.id}`, lastmod: a.lastmod || null });
   for (const al of sitemapAlbums()) out.push({ loc: `${base}/album/${al.id}`, lastmod: al.lastmod || null });
+  for (const s of sitemapSongs()) out.push({ loc: `${base}/album/${s.albumId}/track/${encodeURIComponent(s.pos)}` });
   return out;
 }
 const xmlEsc = (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -1258,6 +1334,21 @@ function requireAnalyticsAuth(req, res, next) {
 
 // Internal-only traffic dashboard. Not linked from the site nav, not part of
 // the SPA - a plain server-rendered page since this is a tool for us, not visitors.
+// Musicians to tell about their credits page (for sharing their card/badge).
+app.get('/admin/outreach', requireAnalyticsAuth, (req, res) => {
+  const rows = outreachCandidates(80);
+  const shares = db_shareCounts();
+  res.send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Outreach — Albumverse</title><link rel="stylesheet" href="/style.css"></head><body style="padding:20px;max-width:900px;margin:auto">
+    <h1>Musicians to reach out to</h1>
+    <p style="color:#9b95b4">Living, still working (a credit in the last 10 years), most records first. Send them their page and ask them to share it.
+    Shares so far: ${shares.total} (${Object.entries(shares.by).map(([k, v]) => `${escapeAttr(k)} ${v}`).join(', ') || 'none yet'}).</p>
+    <table class="tracks"><tr><th>Name</th><th>Records</th><th>Last</th><th>Page</th><th>Card</th></tr>
+    ${rows.map((r) => `<tr><td>${escapeAttr(r.name)}${r.note ? ` <span style="color:#9b95b4">(${escapeAttr(r.note)})</span>` : ''}</td><td>${r.records}</td><td>${r.lastYear || ''}</td>
+      <td><a href="/artist/${r.id}?ref=outreach">page</a></td><td><a href="/card/artist/${r.id}.png">card</a></td></tr>`).join('')}
+    </table></body></html>`);
+});
+
 app.get('/analytics', requireAnalyticsAuth, (req, res) => {
   const s = analyticsSummary();
   const g = goalSummary(30, req.get('host') || 'albumverse.com');
@@ -1286,6 +1377,20 @@ app.get('/analytics', requireAnalyticsAuth, (req, res) => {
       Landings by source: search ${g.organic}, social ${g.social}, YouTube ${g.youtube}, direct ${g.direct}, internal ${g.internal}, other ${g.other}.
       Actions: ${Object.entries(g.actions).map(([k, v]) => `${escapeAttr(k)} ${v}`).join(', ') || 'none yet'}.
     </p>
+    ${(() => {
+      const d = directBreakdown(30);
+      const row = (items, key = 'n') => items.map((x) => `${escapeAttr(String(x.k))} ${x[key]}`).join(' · ') || 'none';
+      return `<h2>Direct visits: who are they? (30 days)</h2>
+    <p style="color:#9b95b4;font-size:13px;line-height:1.7">
+      Pages: ${row(d.pageType)}<br>
+      Devices: ${row(d.device)}<br>
+      Pages per visitor: ${d.perVisitor.map((x) => `${x.k}: ${x.visitors} visitors (${x.views} views)`).join(' · ') || 'none'}<br>
+      By hour (UTC): ${d.hours.map((x) => `${x.h}h ${x.n}`).join(' · ')}
+    </p>
+    <table><tr><th>Busiest direct visitors</th><th>Views</th><th>Days</th><th>Pages</th></tr>
+      ${d.top.map((t) => `<tr><td style="font-size:11px">${escapeAttr(t.ua)}</td><td>${t.views}</td><td>${t.days}</td><td>${t.pages}</td></tr>`).join('')}
+    </table>`;
+    })()}
     <h2>Top landing pages from search (30 days)</h2>
     <table>${g.organicPages.map((p) => row(p.path, p.n)).join('') || '<tr><td>No search visits logged yet</td></tr>'}</table>
     <h2>Top outbound clicks (30 days)</h2>
