@@ -40,8 +40,6 @@ try {
 
 const WIDTH = 1080;
 const HEIGHT = 1920;
-const LAND_W = 1920; // the weekly long-form episode is widescreen
-const LAND_H = 1080;
 const FPS = 30;
 const FONTS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'assets', 'fonts');
 
@@ -66,25 +64,8 @@ function formatAssTime(seconds) {
 // Hook: a big line across the top, on screen from the very first frame, so
 // the first second says why to keep watching (a name and dates, "45 years
 // ago today") before anyone swipes away.
-export function buildAssFile({ title, subtitle, hook, durationSeconds, landscape = false }) {
+export function buildAssFile({ title, subtitle, hook, durationSeconds }) {
   const end = formatAssTime(durationSeconds);
-  if (landscape) {
-    // Widescreen (the weekly episode): a lower-third caption, no hook line.
-    return `[Script Info]
-ScriptType: v4.00+
-PlayResX: ${LAND_W}
-PlayResY: ${LAND_H}
-
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV
-Style: Title,Inter,64,&H00FFFFFF,&H00000000,&HB0000000,1,3,3,0,1,90,90,150
-Style: Subtitle,Inter,40,&H00E8DCF9,&H00000000,&HB0000000,0,3,2,0,1,90,90,90
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 0,0:00:00.00,${end},Title,,0,0,0,,${escapeAss(title)}
-${subtitle ? `Dialogue: 0,0:00:00.00,${end},Subtitle,,0,0,0,,${escapeAss(subtitle)}\n` : ''}`;
-  }
   return `[Script Info]
 ScriptType: v4.00+
 PlayResX: ${WIDTH}
@@ -134,15 +115,13 @@ const MIN_SEGMENT_SECONDS = 1.5;
  * burned-in title/subtitle caption, narration mixed over background music,
  * trimmed to `durationSeconds`.
  */
-export async function renderVideo({ imagePaths, title, subtitle, hook, narrationPath, musicPath, durationSeconds, outPath, landscape = false, musicVolume = 0.18 }) {
-  const W = landscape ? LAND_W : WIDTH;
-  const H = landscape ? LAND_H : HEIGHT;
+export async function renderVideo({ imagePaths, title, subtitle, hook, narrationPath, musicPath, durationSeconds, outPath }) {
   const images = (Array.isArray(imagePaths) ? imagePaths : [imagePaths])
     .slice(0, Math.max(1, Math.floor(durationSeconds / MIN_SEGMENT_SECONDS)));
   const segmentSeconds = durationSeconds / images.length;
 
   const assPath = path.join(os.tmpdir(), `albumverse-caption-${Date.now()}-${Math.random().toString(36).slice(2)}.ass`);
-  await fs.writeFile(assPath, buildAssFile({ title, subtitle, hook, durationSeconds, landscape }));
+  await fs.writeFile(assPath, buildAssFile({ title, subtitle, hook, durationSeconds }));
 
   try {
     await new Promise((resolve, reject) => {
@@ -167,12 +146,8 @@ export async function renderVideo({ imagePaths, title, subtitle, hook, narration
       // every segment starting at 0.
       const segmentFilters = images
         .map((_, i) =>
-          (landscape
-            // Square covers on a widescreen frame: a blurred, darkened copy fills the background, the cover sits sharp in the middle.
-            ? `[${i}:v]split[bg${i}][fg${i}];[bg${i}]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=30:4,eq=brightness=-0.25[bgb${i}];` +
-              `[fg${i}]scale=-2:${Math.round(H * 0.78)}[fgs${i}];[bgb${i}][fgs${i}]overlay=(W-w)/2:(H-h)/2-40,scale=${W * 2}:${H * 2},`
-            : `[${i}:v]scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},`) +
-          `zoompan=z='min(zoom+0.0004,1.12)':d=${segFrames}:s=${W}x${H}:fps=${FPS},trim=end_frame=${segFrames},setpts=PTS-STARTPTS[v${i}]`
+          `[${i}:v]scale=${WIDTH * 2}:${HEIGHT * 2}:force_original_aspect_ratio=increase,crop=${WIDTH * 2}:${HEIGHT * 2},` +
+          `zoompan=z='min(zoom+0.0006,1.2)':d=${segFrames}:s=${WIDTH}x${HEIGHT}:fps=${FPS},trim=end_frame=${segFrames},setpts=PTS-STARTPTS[v${i}]`
         )
         .join(';');
       const concatInputs = images.map((_, i) => `[v${i}]`).join('');
@@ -183,7 +158,7 @@ export async function renderVideo({ imagePaths, title, subtitle, hook, narration
         segmentFilters,
         `${concatInputs}concat=n=${images.length}:v=1:a=0[vraw]`,
         `[vraw]ass=${assFilterPath}:fontsdir=${fontsDirFilterPath}[v]`,
-        `[${musicIdx}:a]volume=${musicVolume}[music]`,
+        `[${musicIdx}:a]volume=0.18[music]`,
         // duration=longest (not first): narration is always shorter than
         // durationSeconds by design (END_PADDING_SECONDS in youtubeShort.js),
         // so `first` cut the whole video off the instant narration ended -
@@ -223,24 +198,5 @@ export async function renderVideo({ imagePaths, title, subtitle, hook, narration
     await fs.unlink(assPath).catch(() => {});
   }
 
-  return outPath;
-}
-
-// Joins widescreen segments rendered by renderVideo into one file. They
-// share codecs and settings, so the streams are copied, not re-encoded.
-export async function concatVideos(paths, outPath) {
-  const listPath = `${outPath}.txt`;
-  await fs.writeFile(listPath, paths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n'));
-  try {
-    await new Promise((resolve, reject) => {
-      const child = spawn(ffmpegPath, ['-y', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', '-movflags', '+faststart', outPath]);
-      let stderr = '';
-      child.stderr.on('data', (d) => { stderr += d; });
-      child.on('error', reject);
-      child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg concat exited ${code}: ${stderr.slice(-1500)}`))));
-    });
-  } finally {
-    await fs.unlink(listPath).catch(() => {});
-  }
   return outPath;
 }

@@ -65,14 +65,3 @@ export async function getArtistBio(name, hint) {
     wikiUrl: (summary.content_urls && summary.content_urls.desktop && summary.content_urls.desktop.page) || null,
   };
 }
-
-// A short Wikipedia summary of an album, if there's a page for it.
-export async function getAlbumBlurb(title, artist) {
-  for (const t of [`${title} (${artist} album)`, `${title} (album)`, title]) {
-    try {
-      const s = await fetchSummary(t);
-      if (s?.extract && looksMusical(s.extract) && s.extract.toLowerCase().includes(String(artist).toLowerCase().split(' ')[0])) return s.extract;
-    } catch {}
-  }
-  return null;
-}
