@@ -1572,6 +1572,52 @@ async function renderSearch(query) {
   }
 }
 
+// "Share these credits": the musician's credit card image (for Instagram and
+// the like), the page link, and a badge for their own website.
+function openShareCredits(data) {
+  const page = `${location.origin}/artist/${data.id}?ref=share`;
+  const img = `/card/artist/${data.id}.png`;
+  const badge = `<a href="${page.replace('ref=share', 'ref=badge')}"><img src="${location.origin}/badge/artist/${data.id}.svg" alt="Credits on Albumverse" height="24"></a>`;
+  const wrap = document.createElement('div');
+  wrap.className = 'share-modal';
+  wrap.innerHTML = `<div class="share-sheet" role="dialog" aria-label="Share these credits">
+    <button type="button" class="share-close" aria-label="Close">×</button>
+    <h2>Share ${escapeHtml(data.name)}'s credits</h2>
+    <p class="share-hint">Made for Instagram, Facebook and anywhere else. Musicians: put it on your own pages.</p>
+    <img class="share-card" src="${img}" alt="Credit card for ${escapeHtml(data.name)}" />
+    <div class="share-actions">
+      <button type="button" id="share-native">Share</button>
+      <a href="${img}" download="${escapeHtml(data.name)} credits - Albumverse.png" id="share-download">Download image</a>
+      <button type="button" id="share-copy">Copy link</button>
+    </div>
+    <details class="share-badge"><summary>Badge for your website</summary>
+      <img src="/badge/artist/${data.id}.svg" alt="" height="24" />
+      <textarea readonly rows="3">${escapeHtml(badge)}</textarea>
+      <button type="button" id="share-badge-copy">Copy badge code</button>
+    </details>
+  </div>`;
+  document.body.appendChild(wrap);
+  const close = () => wrap.remove();
+  wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+  wrap.querySelector('.share-close').addEventListener('click', close);
+  const copy = async (text, btn) => {
+    try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied!'; } catch { btn.textContent = 'Copy failed'; }
+  };
+  wrap.querySelector('#share-copy').addEventListener('click', (e) => { track('share', 'link'); copy(page, e.target); });
+  wrap.querySelector('#share-badge-copy').addEventListener('click', (e) => { track('share', 'badge'); copy(badge, e.target); });
+  wrap.querySelector('#share-download').addEventListener('click', () => track('share', 'download'));
+  wrap.querySelector('#share-native').addEventListener('click', async (e) => {
+    track('share', 'native');
+    try {
+      const blob = await (await fetch(img)).blob();
+      const file = new File([blob], `${data.name} credits.png`, { type: 'image/png' });
+      if (navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file], text: `${data.name}'s credits on Albumverse`, url: page });
+      if (navigator.share) return await navigator.share({ title: `${data.name} credits`, url: page });
+      copy(page, e.target);
+    } catch {}
+  });
+}
+
 async function renderArtist(id) {
   showOnly(artistEl);
   artistEl.innerHTML = '<div class="loading">Loading artist…</div>';
@@ -1592,6 +1638,7 @@ async function renderArtist(id) {
             : data.disambiguation ? `<div class="sub">${escapeHtml(data.disambiguation)}</div>` : ''}
           ${data.type === 'Person' && (data.bornDate || data.diedDate) ? `<div class="sub">${escapeHtml(lifespanLabel(data))}</div>` : ''}
           <div class="watchlist-toggle-wrap" id="artist-watchlist-toggle"></div>
+          ${data.type !== 'Group' ? `<button type="button" class="share-credits-btn" id="share-credits-btn">Share these credits</button>` : ''}
           ${data.bio ? `<p class="bio">${escapeHtml(data.bio)}</p>` : ''}
           <div class="artist-links">
             ${data.wikiUrl ? `<a class="wiki-link" href="${data.wikiUrl}" target="_blank" rel="noopener">via Wikipedia</a>` : ''}
@@ -1642,6 +1689,7 @@ async function renderArtist(id) {
       </div>
     `;
     document.getElementById('artist-back-btn').addEventListener('click', () => history.back());
+    document.getElementById('share-credits-btn')?.addEventListener('click', () => openShareCredits(data));
     document.getElementById('poster-maker-link').addEventListener('click', (e) => {
       e.preventDefault();
       navigate(e.currentTarget.getAttribute('href'));
@@ -1732,6 +1780,12 @@ async function loadSimilarArtists(id) {
   }
 }
 
+// Same rule as the server (credits.js songHasPage): a song gets its own page with 2+ credited people.
+function songHasPage(t) {
+  const people = new Set([...(t.writers || []), ...(t.performers || [])].map((p) => String(p.mbid || p.name || '').toLowerCase()).filter(Boolean));
+  return people.size >= 2;
+}
+
 async function renderAlbum(id) {
   showOnly(albumEl);
   albumEl.innerHTML = '<div class="loading">Loading tracklist and credits… (this can take a few seconds)</div>';
@@ -1741,12 +1795,14 @@ async function renderAlbum(id) {
     if (data.error) throw new Error(data.error);
     setTitle(data.title);
 
+    // /album/:id/track/:n opens the album with that song highlighted.
+    const focusTrack = location.pathname.split('/')[3] === 'track' ? decodeURIComponent(location.pathname.split('/')[4] || '') : null;
     const rows = data.tracks
       .map(
         (t) => `
-        <tr>
+        <tr id="track-${t.position}"${String(t.position) === focusTrack ? ' class="track-focus"' : ''}>
           <td>${t.position}</td>
-          <td>${escapeHtml(t.title)}</td>
+          <td>${songHasPage(t) ? `<a href="/album/${id}/track/${t.position}" class="song-link">${escapeHtml(t.title)}</a>` : escapeHtml(t.title)}</td>
           <td>${fmtLength(t.length)}</td>
           <td>${creditTags(t.writers)}</td>
           <td>${creditTags(byCreditOrder(t.performers), 6)}</td>
@@ -1797,6 +1853,10 @@ async function renderAlbum(id) {
       </div>
     `;
     document.getElementById('back-btn').addEventListener('click', () => history.back());
+    for (const link of albumEl.querySelectorAll('.song-link')) {
+      link.addEventListener('click', (e) => { e.preventDefault(); history.pushState(null, '', link.getAttribute('href')); document.getElementById(link.closest('tr').id)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); });
+    }
+    if (focusTrack) setTimeout(() => document.getElementById(`track-${focusTrack}`)?.scrollIntoView({ block: 'center' }), 50);
     for (const link of albumEl.querySelectorAll('.genre-tag')) {
       link.addEventListener('click', (e) => {
         e.preventDefault();

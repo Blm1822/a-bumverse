@@ -117,7 +117,8 @@ export function creditsHtml(album, groups = summarizeCredits(album)) {
     .map((t) => {
       const w = (t.writers || []).map((x) => esc(x.name)).join(', ');
       const pf = (t.performers || []).map((x) => `${esc(x.name)}${x.role ? ` (${esc(x.role)})` : ''}`).join(', ');
-      return `<li>${esc(t.position)}. ${esc(t.title)}${w ? ` — written by ${w}` : ''}${pf ? `; performed by ${pf}` : ''}</li>`;
+      const name = songHasPage(t) ? `<a href="/album/${esc(album.id)}/track/${esc(t.position)}">${esc(t.title)}</a>` : esc(t.title);
+      return `<li>${esc(t.position)}. ${name}${w ? ` — written by ${w}` : ''}${pf ? `; performed by ${pf}` : ''}</li>`;
     })
     .join('');
   return `<article class="ssr-album">
@@ -330,5 +331,43 @@ export function personHtml(artist, s = personSummary(artist), extras = {}) {
   ${worked ? `<h2>Worked with</h2><ul>${worked}</ul>` : ''}
   ${collab ? `<h2>Frequent collaborators</h2><ul>${collab}</ul>` : ''}
   ${albums ? `<h2>${isGroup(artist) ? 'Discography' : 'Albums'}</h2><ul>${albums}</ul>` : ''}
+</article>`;
+}
+
+// ---- Song credit pages: /album/:mbid/track/:position ----
+// "Who played on <song>" is one of the most common credit searches. A track
+// gets its own page only when it has real credits (2+ people), so there are
+// no thin pages.
+export function songPeople(track) {
+  const seen = new Map();
+  for (const w of track?.writers || []) seen.set(`w|${w.mbid || w.name}`, { ...w, kind: 'writer' });
+  for (const p of track?.performers || []) seen.set(`p|${p.mbid || p.name}|${p.role || ''}`, { ...p, kind: 'performer' });
+  return [...seen.values()];
+}
+export function songHasPage(track) {
+  return new Set(songPeople(track).map((p) => (p.mbid || p.name).toLowerCase())).size >= 2;
+}
+export function songTitle(album, track) {
+  return `${track.title} by ${album.artist}: Who Played & Wrote It`;
+}
+export function songDescription(album, track, max = 158) {
+  const writers = (track.writers || []).map((w) => w.name).slice(0, 3);
+  const players = (track.performers || []).filter((p) => p.role).slice(0, 3).map((p) => `${p.name} (${String(p.role).split(',')[0]})`);
+  let s = `Full credits for "${track.title}" by ${album.artist}, from ${album.title}${album.date ? ` (${String(album.date).slice(0, 4)})` : ''}.`;
+  if (writers.length) s += ` Written by ${list(writers)}.`;
+  if (players.length) s += ` With ${list(players)}.`;
+  if (s.length > max) s = s.slice(0, max - 1).replace(/[\s,;.]+\S*$/, '') + '…';
+  return s;
+}
+export function songHtml(album, track) {
+  const who = (p) => (p.mbid ? `<a href="/artist/${esc(p.mbid)}">${esc(p.name)}</a>` : esc(p.name));
+  const writers = (track.writers || []).map((w) => `<li>${who(w)}${w.role ? ` <span class="role">(${esc(w.role)})</span>` : ''}</li>`).join('');
+  const players = (track.performers || []).map((p) => `<li>${who(p)}${p.role ? ` <span class="role">(${esc(p.role)})</span>` : ''}</li>`).join('');
+  return `<article class="ssr-album">
+  <h1>Who played on "${esc(track.title)}"?</h1>
+  <p>${esc(album.artist)} · from <a href="/album/${esc(album.id)}">${esc(album.title)}</a>${album.date ? ` · ${esc(album.date)}` : ''}</p>
+  ${writers ? `<h2>Written by</h2><ul>${writers}</ul>` : ''}
+  ${players ? `<h2>Musicians &amp; crew</h2><ul>${players}</ul>` : ''}
+  <p><a href="/album/${esc(album.id)}">Full credits for ${esc(album.title)}</a></p>
 </article>`;
 }

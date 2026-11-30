@@ -162,3 +162,17 @@ test('known for: one album per top collaborator, albums first', () => {
   assert.match(h, /<a href="\/artist\/st">Shania Twain<\/a> \(3 albums\)/);
   assert.match(h, /<a href="\/name\/AC%2FDC">AC\/DC<\/a> \(1 album\)/);
 });
+
+test('song pages: only tracks with 2+ credited people, question-style title', async () => {
+  const { songHasPage, songTitle, songDescription, songHtml } = await import('./credits.js');
+  const album = { id: 'a1', title: 'Hotel California', artist: 'Eagles', date: '1976-12-08' };
+  const thin = { position: 1, title: 'Intro', writers: [{ name: 'Don Henley' }], performers: [] };
+  const full = { position: 1, title: 'Hotel California', writers: [{ name: 'Don Felder', mbid: 'm1' }, { name: 'Don Henley', mbid: 'm2' }],
+    performers: [{ name: 'Joe Walsh', mbid: 'm3', role: 'lead guitar' }] };
+  assert.equal(songHasPage(thin), false);
+  assert.equal(songHasPage(full), true);
+  assert.equal(songTitle(album, full), 'Hotel California by Eagles: Who Played & Wrote It');
+  assert.match(songDescription(album, full), /Written by Don Felder and Don Henley\. With Joe Walsh \(lead guitar\)/);
+  assert.ok(songDescription(album, full).length <= 158);
+  assert.match(songHtml(album, full), /<h1>Who played on "Hotel California"\?<\/h1>/);
+});

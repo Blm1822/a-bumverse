@@ -2088,3 +2088,74 @@ export function setAppState(key, value) {
 }
 
 export default db;
+
+// Who the "direct" (no referrer) human visits are, so the bot filter can be
+// tuned from evidence: page types, devices, how many pages each visitor
+// opened, hour of day, and the busiest single visitors.
+export function directBreakdown(days = 30) {
+  const since = `datetime('now', '-${Math.max(1, Math.min(365, days | 0))} days')`;
+  const where = `is_bot = 0 AND created_at >= ${since} AND (referrer IS NULL OR referrer = '')`;
+  const pageType = db.prepare(
+    `SELECT CASE WHEN path = '/' THEN 'home' WHEN path LIKE '/album/%' THEN 'album' WHEN path LIKE '/artist/%' THEN 'artist'
+       WHEN path LIKE '/search%' THEN 'search' ELSE 'other' END AS k, COUNT(*) AS n
+     FROM page_views WHERE ${where} GROUP BY k ORDER BY n DESC`
+  ).all();
+  const device = db.prepare(
+    `SELECT CASE WHEN user_agent LIKE '%iPhone%' OR user_agent LIKE '%iPad%' THEN 'iPhone/iPad'
+       WHEN user_agent LIKE '%Android%' THEN 'Android'
+       WHEN user_agent LIKE '%Windows%' THEN 'Windows' WHEN user_agent LIKE '%Macintosh%' THEN 'Mac'
+       WHEN user_agent LIKE '%Linux%' THEN 'Linux' ELSE 'other' END AS k, COUNT(*) AS n
+     FROM page_views WHERE ${where} GROUP BY k ORDER BY n DESC`
+  ).all();
+  const perVisitor = db.prepare(
+    `SELECT CASE WHEN c = 1 THEN '1 page' WHEN c <= 5 THEN '2-5 pages' WHEN c <= 20 THEN '6-20 pages' ELSE '21+ pages' END AS k,
+       COUNT(*) AS visitors, SUM(c) AS views
+     FROM (SELECT COALESCE(visitor, user_agent) AS v, COUNT(*) AS c FROM page_views WHERE ${where} GROUP BY v)
+     GROUP BY k ORDER BY MIN(c)`
+  ).all();
+  const hours = db.prepare(
+    `SELECT CAST(strftime('%H', created_at) AS INTEGER) AS h, COUNT(*) AS n FROM page_views WHERE ${where} GROUP BY h ORDER BY h`
+  ).all();
+  const top = db.prepare(
+    `SELECT COALESCE(visitor, user_agent) AS v, MAX(user_agent) AS ua, COUNT(*) AS n, COUNT(DISTINCT date(created_at)) AS days,
+       COUNT(DISTINCT path) AS pages
+     FROM page_views WHERE ${where} GROUP BY v ORDER BY n DESC LIMIT 8`
+  ).all().map((r) => ({ ua: String(r.ua || '').slice(0, 140), views: r.n, days: r.days, pages: r.pages }));
+  return { days, pageType, device, perVisitor, hours, top };
+}
+
+// Songs that get their own credits page (2+ credited people), for the sitemap.
+export function sitemapSongs() {
+  return db.prepare(
+    `SELECT t.album_mbid as albumId, t.position as pos
+     FROM tracks t JOIN track_credits c ON c.track_id = t.id
+     WHERE t.position IS NOT NULL
+       AND (c.artist_mbid IS NULL OR EXISTS (SELECT 1 FROM artists a WHERE a.mbid = c.artist_mbid))
+     GROUP BY t.id HAVING COUNT(DISTINCT lower(COALESCE(c.artist_mbid, c.name))) >= 2`
+  ).all();
+}
+
+// Working musicians worth telling about their credits page: living people
+// with a full career on file, most records first, active recently (a credit
+// in the last 10 years) so they're likely to care and to share.
+export function outreachCandidates(limit = 60) {
+  return db.prepare(
+    `SELECT a.mbid AS id, a.name, a.disambiguation AS note, COUNT(DISTINCT pc.rg_mbid) AS records,
+       MAX(substr(pc.release_date, 1, 4)) AS lastYear
+     FROM artists a JOIN person_credits pc ON pc.artist_mbid = a.mbid
+     WHERE a.type = 'Person' AND a.died_date IS NULL AND a.credits_fetched_at IS NOT NULL
+     GROUP BY a.mbid
+     HAVING records >= 15 AND lastYear >= strftime('%Y', 'now', '-10 years')
+     ORDER BY records DESC
+     LIMIT ?`
+  ).all(limit);
+}
+
+// Shares from musician pages (link, download, badge, native), 30 days.
+export function shareCounts(days = 30) {
+  const rows = db.prepare(
+    `SELECT COALESCE(detail, '?') AS k, COUNT(*) AS n FROM events
+     WHERE type = 'share' AND is_bot = 0 AND created_at >= datetime('now', ?) GROUP BY k`
+  ).all(`-${days} days`);
+  return { total: rows.reduce((a, r) => a + r.n, 0), by: Object.fromEntries(rows.map((r) => [r.k, r.n])) };
+}
