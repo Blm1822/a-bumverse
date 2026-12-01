@@ -105,3 +105,16 @@ test('one browser ID opening 20+ album/artist pages directly (no referrer) in a 
   for (let i = 0; i < 25; i++) db.logPageView({ path: `/album/d${i}`, userAgent: ua, ip: `10.5.0.${i}` });
   assert.equal(human() - before, 30, 'all its direct opens stop counting; the people stay');
 });
+
+test('one visitor hammering the same page (e.g. /search) 40+ times in a day is a bot', () => {
+  const before = human();
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' + (db.oldBrowserCutoffs().Chrome + 10) + '.0.0.0 Safari/537.36';
+  // A real fan searching 12 times and opening a few pages stays human.
+  for (let i = 0; i < 12; i++) db.logPageView({ path: '/search', query: `q${i}`, referrer: 'https://albumverse.com/', userAgent: MAC, ip: '198.51.100.7' });
+  assert.equal(human() - before, 12);
+  // A scraper firing 60 searches from one address.
+  for (let i = 0; i < 60; i++) db.logPageView({ path: '/search', query: `s${i}`, userAgent: MAC, ip: '198.51.100.99' });
+  assert.equal(human() - before, 12, 'all 60 stop counting, including the first 40');
+  assert.equal(db.isBotTraffic(MAC, null, null, '198.51.100.99'), true);
+  assert.equal(db.isBotTraffic(MAC, null, null, '198.51.100.7'), false);
+});

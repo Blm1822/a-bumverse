@@ -377,6 +377,11 @@ export function visitorId(ip, ua) {
 // so that older check keeps the higher bar.
 const BOT_DISTINCT_PATHS_PER_DAY = 40;
 const BOT_DISTINCT_PATHS_PER_UA_DAY = 100;
+// The other scraper shape: hammering the same page (often /search with a new
+// query each time) hundreds of times. No person opens one page 40+ times in a
+// day or makes 150+ page views in a day (rule added Nov 30 2026).
+const BOT_SAME_PATH_PER_DAY = 40;
+const BOT_VIEWS_PER_DAY = 150;
 export function reclassifyBotTraffic() {
   const volumetric = db
     .prepare(
@@ -398,6 +403,11 @@ export function reclassifyBotTraffic() {
   ).all(BOT_DISTINCT_PATHS_PER_DAY);
   const markVisitor = db.prepare('UPDATE page_views SET is_bot = 1 WHERE is_bot = 0 AND visitor = ?');
   for (const r of byVisitor) n += Number(markVisitor.run(r.visitor).changes);
+  const repeaters = db.prepare(
+    `SELECT visitor FROM page_views WHERE is_bot = 0 AND visitor IS NOT NULL GROUP BY visitor HAVING COUNT(*) > ?
+     UNION SELECT visitor FROM page_views WHERE is_bot = 0 AND visitor IS NOT NULL GROUP BY visitor, path HAVING COUNT(*) > ?`
+  ).all(BOT_VIEWS_PER_DAY, BOT_SAME_PATH_PER_DAY);
+  for (const r of repeaters) n += Number(markVisitor.run(r.visitor).changes);
   // Older rows (no visitor id): by browser ID and day, as before.
   for (const r of volumetric) n += Number(markDayBot.run(r.userAgent, r.day).changes);
   // Direct album/artist opens, per browser ID and day (rule added Nov 2026).
@@ -436,18 +446,24 @@ export function reclassifyBotTraffic() {
 // Live version of the same volume rule: count each browser ID's distinct pages
 // today in memory, so a scraper is caught after its 100th page instead of at
 // the next restart (and stops counting as a visitor right away).
-const liveCounts = { day: '', seen: new Map(), flagged: new Set() };
+const liveCounts = { day: '', seen: new Map(), views: new Map(), flagged: new Set() };
 function trackVolume(key, p) {
   if (!key) return false;
   const day = new Date().toISOString().slice(0, 10);
-  if (liveCounts.day !== day) Object.assign(liveCounts, { day, seen: new Map(), flagged: new Set() });
+  if (liveCounts.day !== day) Object.assign(liveCounts, { day, seen: new Map(), views: new Map(), flagged: new Set() });
   if (liveCounts.flagged.has(key)) return true;
   let set = liveCounts.seen.get(key);
   if (!set) liveCounts.seen.set(key, (set = new Set()));
   set.add(p);
-  if (set.size > BOT_DISTINCT_PATHS_PER_DAY) {
+  let v = liveCounts.views.get(key);
+  if (!v) liveCounts.views.set(key, (v = { total: 0, byPath: new Map() }));
+  v.total++;
+  const same = (v.byPath.get(p) || 0) + 1;
+  v.byPath.set(p, same);
+  if (set.size > BOT_DISTINCT_PATHS_PER_DAY || v.total > BOT_VIEWS_PER_DAY || same > BOT_SAME_PATH_PER_DAY) {
     liveCounts.flagged.add(key);
     liveCounts.seen.delete(key);
+    liveCounts.views.delete(key);
     db.prepare('UPDATE page_views SET is_bot = 1 WHERE is_bot = 0 AND visitor = ?').run(key);
     return true;
   }
