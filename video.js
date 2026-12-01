@@ -169,10 +169,10 @@ export async function renderVideo({ imagePaths, title, subtitle, hook, narration
         .map((_, i) =>
           (landscape
             // Square covers on a widescreen frame: a blurred, darkened copy fills the background, the cover sits sharp in the middle.
-            ? `[${i}:v]split[bg${i}][fg${i}];[bg${i}]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=30:4,eq=brightness=-0.25[bgb${i}];` +
-              `[fg${i}]scale=-2:${Math.round(H * 0.78)}[fgs${i}];[bgb${i}][fgs${i}]overlay=(W-w)/2:(H-h)/2-40,scale=${W * 2}:${H * 2},`
-            : `[${i}:v]scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},`) +
-          `zoompan=z='min(zoom+0.0004,1.12)':d=${segFrames}:s=${W}x${H}:fps=${FPS},trim=end_frame=${segFrames},setpts=PTS-STARTPTS[v${i}]`
+            ? `[${i}:v]setsar=1,split[bg${i}][fg${i}];[bg${i}]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=30:4,eq=brightness=-0.25[bgb${i}];` +
+              `[fg${i}]scale=-2:${Math.round(H * 0.78)},setsar=1[fgs${i}];[bgb${i}][fgs${i}]overlay=(W-w)/2:(H-h)/2-40,scale=${W * 2}:${H * 2},`
+            : `[${i}:v]setsar=1,scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},`) +
+          `zoompan=z='min(zoom+0.0004,1.12)':d=${segFrames}:s=${W}x${H}:fps=${FPS},trim=end_frame=${segFrames},setpts=PTS-STARTPTS,setsar=1[v${i}]`
         )
         .join(';');
       const concatInputs = images.map((_, i) => `[v${i}]`).join('');
