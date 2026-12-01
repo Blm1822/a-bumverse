@@ -2174,6 +2174,8 @@ export function shareCounts(days = 30) {
      WHERE type = 'share' AND is_bot = 0 AND created_at >= datetime('now', ?) GROUP BY k`
   ).all(`-${days} days`);
   return { total: rows.reduce((a, r) => a + r.n, 0), by: Object.fromEntries(rows.map((r) => [r.k, r.n])) };
+}
+
 // --- Weekly episode ("This Week in Music History") ---
 
 // Full albums released on a given month-day (any year), with cover art.

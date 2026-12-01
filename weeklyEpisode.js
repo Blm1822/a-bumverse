@@ -16,7 +16,7 @@
 // previews or renders one on demand.
 
 import fs from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
@@ -59,7 +59,9 @@ let seedNames = null;
 export function seedArtists() {
   if (seedNames) return seedNames;
   try {
-    seedNames = new Set(readFileSync(path.join(HERE, 'artists.txt'), 'utf8').split('\n')
+    // Every seed list: all of them are names most viewers will know.
+    seedNames = new Set(readdirSync(HERE).filter((f) => /^artists(_expansion(_\d+)?)?\.txt$/.test(f))
+      .flatMap((f) => readFileSync(path.join(HERE, f), 'utf8').split('\n'))
       .map((l) => l.trim().toLowerCase()).filter((l) => l && !l.startsWith('#')));
   } catch { seedNames = new Set(); }
   return seedNames;
@@ -311,18 +313,4 @@ export async function postWeeklyEpisode({ now = new Date(), privacy = process.en
   }
 }
 
-// Hourly check; posts once each week, on Monday from 13:00 UTC (8am ET).
-export function startWeeklyPoster() {
-  const check = async () => {
-    const now = new Date();
-    if (now.getUTCDay() !== 1 || now.getUTCHours() < 13) return;
-    try {
-      const r = await postWeeklyEpisode({ now });
-      console.log('weekly episode:', r.skipped ? r.reason : r.url);
-    } catch (err) {
-      console.error('weekly episode failed:', err.message);
-    }
-  };
-  setInterval(check, 60 * 60 * 1000);
-  check();
-}
+// The Monday schedule lives in server.js, which runs this in its own process (weeklyJob.js).
