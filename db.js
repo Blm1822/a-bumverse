@@ -2175,3 +2175,49 @@ export function shareCounts(days = 30) {
   ).all(`-${days} days`);
   return { total: rows.reduce((a, r) => a + r.n, 0), by: Object.fromEntries(rows.map((r) => [r.k, r.n])) };
 }
+
+// --- Weekly episode ("This Week in Music History") ---
+
+// Full albums released on a given month-day (any year), with cover art.
+export function albumsOnMonthDay(mmdd, limit = 80) {
+  return db
+    .prepare(
+      `SELECT mbid as id, title, type, release_date as date, artist_credit as artist, label, cover_art_url as coverArtUrl
+       FROM albums
+       WHERE length(release_date) = 10 AND substr(release_date, 6, 5) = ?
+         AND cover_art_url IS NOT NULL AND (type IS NULL OR type = 'Album')
+         AND ${excludeClassicalSql()}
+       ORDER BY release_date ASC
+       LIMIT ?`
+    )
+    .all(mmdd, limit);
+}
+
+// People who died between two dates (inclusive), newest first.
+export function deathsBetween(fromDate, toDate, limit = 10) {
+  return db
+    .prepare(
+      `SELECT a.mbid as id, a.name, a.disambiguation, a.died_date as diedDate, a.born_date as bornDate,
+       ${ARTIST_IMAGE_SQL} as imageUrl
+       FROM artists a
+       WHERE a.type = 'Person' AND a.died_date >= ? AND a.died_date <= ?
+       ORDER BY a.died_date DESC
+       LIMIT ?`
+    )
+    .all(fromDate, toDate, limit);
+}
+
+// Human page views per album over the last N days, for "which of these do people know".
+export function albumViewCounts(ids, sinceDays = 180) {
+  if (!ids.length) return {};
+  const rows = db
+    .prepare(
+      // INDEXED BY path: by date SQLite would walk every view in 180 days
+      // (1M+ crawler rows), which blocked the whole site on Nov 29.
+      `SELECT path, COUNT(*) as n FROM page_views INDEXED BY idx_pageviews_path
+       WHERE is_bot = 0 AND created_at >= datetime('now', ?) AND path IN (${ids.map(() => '?').join(',')})
+       GROUP BY path`
+    )
+    .all(`-${Number(sinceDays) || 180} days`, ...ids.map((id) => `/album/${id}`));
+  return Object.fromEntries(rows.map((r) => [r.path.slice('/album/'.length), r.n]));
+}

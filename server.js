@@ -17,6 +17,7 @@ import { rankAlbums, hasStrongMatch, matchScore, publicAlbum } from './searchRan
 import { getUpcomingShows } from './seatgeek.js';
 import { searchSetlists } from './setlistfm.js';
 import { startSocialPoster } from './socialPoster.js';
+import { fork } from 'node:child_process';
 import { buildDailyShort, startYoutubePoster, renderShort, tributeScript, alreadyTributed, recordShortPosted } from './youtubeShort.js';
 import { setArtistLifespan, artistAlbumCoversForRetrospective, artistImages } from './db.js';
 import { startWikidataDeathCheck, checkForDeaths } from './wikidataDeaths.js';
@@ -97,7 +98,7 @@ function isSeedFileDone(file) {
 
 function launchSeedImports() {
   if (!process.env.DATA_DIR) return;
-  const files = [...FILES_COVERED_BY_FORMER_FLAG, 'artists_expansion_4.txt'];
+  const files = [...FILES_COVERED_BY_FORMER_FLAG, 'artists_expansion_4.txt', 'artists_expansion_5.txt'];
 
   function runScript(args, onExit) {
     const child = spawn('node', args, { cwd: __dirname, stdio: 'inherit' });
@@ -1491,6 +1492,53 @@ app.get('/admin/upload-test-short', requireAnalyticsAuth, async (req, res) => {
 // Optional: mbid= (if the name matches more than one person), privacy=private
 // (upload to your Studio only), dry=1 (download the video, don't upload),
 // force=1 (post even if a tribute already went out).
+// Weekly long-form episode ("This Week in Music History").
+// The work runs in a separate process (weeklyJob.js) so it can never block
+// the site; this route starts it and reports on it.
+//   /admin/weekly                 status, and the last preview/post result
+//   /admin/weekly?preview=1       build this week's script (no video, no upload)
+//   /admin/weekly?post=1          render and upload (unlisted unless privacy=public|private)
+// Optional: date=YYYY-MM-DD (any day in the week), force=1 (post again).
+const weekly = { running: null, last: null };
+function startWeeklyJob(mode, { date, privacy, force } = {}) {
+  if (weekly.running) return false;
+  const args = [mode, date || '', privacy || '', force ? 'force' : ''];
+  const child = fork(path.join(__dirname, 'weeklyJob.js'), args, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+  weekly.running = { mode, startedAt: new Date().toISOString(), pid: child.pid };
+  const kill = setTimeout(() => child.kill('SIGKILL'), 40 * 60 * 1000);
+  let reply = null;
+  child.on('message', (m) => { reply = m; });
+  child.on('exit', (code) => {
+    clearTimeout(kill);
+    weekly.last = { mode, startedAt: weekly.running.startedAt, finishedAt: new Date().toISOString(),
+      ...(reply || { ok: false, error: `stopped without a result (exit ${code})` }) };
+    weekly.running = null;
+    console.log(`weekly ${mode}:`, weekly.last.ok ? (weekly.last.result?.url || weekly.last.result?.reason || 'done') : weekly.last.error);
+  });
+  return true;
+}
+app.get('/admin/weekly', requireAnalyticsAuth, (req, res) => {
+  const q = req.query;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(q.date || '')) ? q.date : '';
+  let started = false;
+  if (q.post) started = startWeeklyJob('post', { date, privacy: q.privacy, force: !!q.force });
+  else if (q.preview || (!weekly.running && !weekly.last)) started = startWeeklyJob('preview', { date });
+  res.json({
+    started, running: weekly.running,
+    note: weekly.running ? 'Working in the background. Refresh this page in a minute or two.' : undefined,
+    last: weekly.last,
+  });
+});
+// Mondays from 13:00 UTC (8am ET), checked hourly; the job itself skips a week already posted.
+function startWeeklyPoster() {
+  const check = () => {
+    const now = new Date();
+    if (now.getUTCDay() === 1 && now.getUTCHours() >= 13) startWeeklyJob('post');
+  };
+  setInterval(check, 60 * 60 * 1000).unref();
+  check();
+}
+
 app.get('/admin/tribute', requireAnalyticsAuth, async (req, res) => {
   const q = req.query;
   const died = String(q.died || '');
@@ -1626,5 +1674,6 @@ app.listen(PORT, () => {
   startSongCreditsRefresh();
   if (process.env.YOUTUBE_SHORTS === 'on') startYoutubePoster();
   else console.log('YouTube Shorts poster paused (set YOUTUBE_SHORTS=on to enable)');
+  if (process.env.YOUTUBE_WEEKLY === 'on') startWeeklyPoster();
   startWikidataDeathCheck();
 });

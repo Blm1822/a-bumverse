@@ -1,0 +1,191 @@
+# Albumverse seed list, round 6 (Dec 2026): the household names the first
+# five rounds missed. Every album, song and musician page these add is
+# another way in from Google (the 60-day search test is short on visits).
+# Runs after artists.txt and artists_expansion*.txt (see server.js).
+
+# Ohio / Akron-area acts (local interest)
+The Black Keys
+The Pretenders
+Twenty One Pilots
+Bone Thugs-n-Harmony
+The O'Jays
+The Isley Brothers
+Ohio Players
+Bootsy Collins
+Guided by Voices
+Joe Walsh
+Machine Gun Kelly
+
+# Classic rock
+Bruce Springsteen
+David Bowie
+Billy Joel
+Steely Dan
+The Beach Boys
+The Kinks
+The Allman Brothers Band
+Grateful Dead
+The Band
+Paul McCartney
+John Lennon
+Eric Clapton
+Tom Petty and the Heartbreakers
+Bob Seger
+Rod Stewart
+Phil Collins
+Peter Gabriel
+The Police
+Dire Straits
+Supertramp
+Chicago
+Santana
+Steve Miller Band
+Jackson Browne
+Linda Ronstadt
+Crosby, Stills, Nash & Young
+The Byrds
+The Velvet Underground
+Lou Reed
+Roxy Music
+Cheap Trick
+The Cars
+Toto
+Bon Jovi
+Stevie Ray Vaughan
+
+# 80s pop and new wave
+Duran Duran
+Tears for Fears
+INXS
+Hall & Oates
+Eurythmics
+New Order
+The Go-Go's
+Billy Idol
+
+# Soul, funk and R&B
+Earth, Wind & Fire
+Kool & the Gang
+Chic
+Donna Summer
+Bee Gees
+Parliament
+Funkadelic
+Sly and the Family Stone
+Curtis Mayfield
+Bill Withers
+Smokey Robinson
+The Jackson 5
+Janet Jackson
+Lionel Richie
+Luther Vandross
+Sade
+Erykah Badu
+D'Angelo
+Boyz II Men
+Mary J. Blige
+Aaliyah
+Gladys Knight & the Pips
+The Four Tops
+Diana Ross
+Wilson Pickett
+Booker T. & the M.G.'s
+Etta James
+
+# Hip-hop
+Beastie Boys
+De La Soul
+The Roots
+Common
+Mos Def
+Mac Miller
+50 Cent
+Ludacris
+Lil Baby
+Young Thug
+Metro Boomin
+Jack Harlow
+Juice WRLD
+Lil Uzi Vert
+
+# 90s and 2000s rock and pop
+No Doubt
+Alanis Morissette
+Sheryl Crow
+Fiona Apple
+Norah Jones
+John Mayer
+Jack Johnson
+Dave Matthews Band
+Counting Crows
+Goo Goo Dolls
+Matchbox Twenty
+Third Eye Blind
+Sublime
+Incubus
+The Cranberries
+Bjork
+Massive Attack
+Portishead
+Pixies
+Sonic Youth
+The Replacements
+Pavement
+Neutral Milk Hotel
+The Shins
+Fleet Foxes
+LCD Soundsystem
+Yeah Yeah Yeahs
+Interpol
+The Killers
+Franz Ferdinand
+Kings of Leon
+Queens of the Stone Age
+Jane's Addiction
+Faith No More
+The Black Crowes
+Muse
+Gorillaz
+The Lumineers
+Mumford & Sons
+Imagine Dragons
+Maroon 5
+
+# Pop now
+Sabrina Carpenter
+Chappell Roan
+Charli XCX
+Noah Kahan
+Hozier
+Benson Boone
+Teddy Swims
+
+# Country
+Luke Combs
+Carrie Underwood
+Shania Twain
+Tim McGraw
+Kenny Chesney
+Brooks & Dunn
+Eric Church
+Jason Isbell
+Tyler Childers
+Sturgill Simpson
+Lainey Wilson
+Jelly Roll
+Zac Brown Band
+
+# Jazz and blues
+Herbie Hancock
+Bill Evans
+Dave Brubeck
+Charles Mingus
+Sonny Rollins
+Art Blakey
+Chet Baker
+Stan Getz
+Sarah Vaughan
+Count Basie
+Pat Metheny
+Buddy Guy
+Albert King
