@@ -53,3 +53,17 @@ test('weekly: widescreen captions', () => {
   assert.match(ass, /PlayResY: 1080/);
   assert.match(ass, /Duran Duran/);
 });
+
+test('tributes only for deaths a musician’s Wikipedia article reports', async () => {
+  const { deathConfirmedBy } = await import('./wiki.js');
+  assert.equal(deathConfirmedBy('Michael Edward Love (March 15, 1941 – November 28, 2026) was an American singer and songwriter who co-founded the Beach Boys.', '2026-11-28'), true);
+  assert.equal(deathConfirmedBy('Alessandro Mahmoud (born 12 September 1992), known professionally as Mahmood, is an Italian singer and songwriter.', '2026-11-27'), false);
+  assert.equal(deathConfirmedBy('Jane Doe is an American singer. In 2026 she toured Europe.', '2026-05-01'), false);
+  assert.equal(deathConfirmedBy('He died on 3 March 2026 in Nashville after a long career as a session guitarist.', '2026-03-03'), true);
+});
+
+test('a narration cut off mid-sentence is trimmed to the last full sentence', async () => {
+  const { wholeSentences } = await import('./writer.js');
+  assert.equal(wholeSentences('A first sentence here. A second one, a bit longer. Today, one of those names belongs'), 'A first sentence here. A second one, a bit longer.');
+  assert.equal(wholeSentences('All done.'), 'All done.');
+});

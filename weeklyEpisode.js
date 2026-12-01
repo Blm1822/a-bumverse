@@ -22,7 +22,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { albumsOnMonthDay, deathsBetween, albumViewCounts, getAlbumLocal, getArtistLocal, getPersonCredits, artistImages, artistAlbumCoversForRetrospective, hasPostedAboutItem, recordSocialPost } from './db.js';
 import { summarizeCredits, personCreditGroups } from './credits.js';
-import { getArtistBio, getAlbumBlurb } from './wiki.js';
+import { getArtistBio, getAlbumBlurb, verifiedDeath } from './wiki.js';
 import { writeNarration } from './writer.js';
 import { synthesizeSpeech } from './elevenlabs.js';
 import { renderVideo, getAudioDurationSeconds, concatVideos } from './video.js';
@@ -155,6 +155,9 @@ export function personFallback(f) {
     + ` Their full body of work is on Albumverse.`;
 }
 
+const creditedCovers = (id, n) => [...new Set(getPersonCredits(id).filter((c) => c.rgId && c.rgType !== 'Single').map((c) => c.rgId))]
+  .slice(0, n).map((rg) => `https://coverartarchive.org/release-group/${rg}/front-250`);
+
 // ---------------------------------------------------------------- script
 
 export async function buildEpisodeScript(now = new Date(), { maxStories = 7, maxMemoriam = 3 } = {}) {
@@ -165,7 +168,13 @@ export async function buildEpisodeScript(now = new Date(), { maxStories = 7, max
   // Deaths in the 7 days before this Monday (plus today if mid-week).
   const from = iso(new Date(monday.getTime() - 7 * 86400000));
   const to = iso(new Date(Math.max(monday.getTime() - 86400000, Math.min(now.getTime(), monday.getTime() + 6 * 86400000))));
-  const lost = deathsBetween(from, to, maxMemoriam);
+  // Only deaths Wikipedia confirms, for musicians (verifiedDeath in wiki.js).
+  const lost = [];
+  for (const p of deathsBetween(from, to, 12)) {
+    if (lost.length >= maxMemoriam) break;
+    const v = await verifiedDeath(p);
+    if (v.ok) lost.push({ ...p, imageUrl: p.imageUrl || v.imageUrl });
+  }
 
   const segments = [];
   const stories = [];
@@ -192,7 +201,8 @@ export async function buildEpisodeScript(now = new Date(), { maxStories = 7, max
       kind: 'memoriam', chapter: `In Memoriam: ${person.name}`,
       title: `Remembering ${person.name}`, subtitle: [born && died ? `${born} – ${died}` : '', facts.known_as].filter(Boolean).join(' · '),
       narration: text, writtenBy: by,
-      imageUrls: [person.imageUrl, ...artistAlbumCoversForRetrospective(person.id, 4)].filter(Boolean),
+      // Their photo, their own albums, else covers of records they're credited on (band members).
+      imageUrls: [person.imageUrl, ...artistAlbumCoversForRetrospective(person.id, 4), ...creditedCovers(person.id, 4)].filter(Boolean).slice(0, 5),
       url: `${SITE_URL}/artist/${person.id}?ref=yt-weekly`, itemId: person.id,
     });
   }

@@ -76,3 +76,33 @@ export async function getAlbumBlurb(title, artist) {
   }
   return null;
 }
+
+// Before any tribute goes out (YouTube Short, Bluesky post, weekly episode):
+// a musician's own Wikipedia summary must already report the death. Death
+// dates come from Wikidata and MusicBrainz, which anyone can edit, and a
+// wrong one (a living singer, or an actor with a spoken-word credit) would
+// mean a public tribute to someone alive or not a musician. Wikipedia's
+// article is the check: it has to read as a musician (looksMusical) and
+// state the death year ("died", "(1941 – 2026)", "was an ...").
+// Cached for an hour so the posters don't refetch every check.
+const deathChecks = new Map();
+export function deathConfirmedBy(extract, diedDate) {
+  const year = String(diedDate || '').slice(0, 4);
+  if (!extract || !/^\d{4}$/.test(year) || !extract.includes(year)) return false;
+  return /\bdied\b|\bwas an?\b|\d{4}\s*[–—-]\s*[^)]*\b\d{4}\b/.test(extract) && !/\b(is|are) an?\b[^.]*\b(singer|musician|rapper|songwriter|band|guitarist|drummer|composer|producer)/i.test(extract.split('. ')[0]);
+}
+export async function verifiedDeath(person) {
+  const key = `${person.id || person.name}|${person.diedDate}`;
+  const hit = deathChecks.get(key);
+  if (hit && Date.now() - hit.at < 60 * 60 * 1000) return hit.value;
+  let value = { ok: false, reason: 'no music Wikipedia article' };
+  try {
+    const bio = await getArtistBio(person.name, person.disambiguation);
+    if (bio?.bio) value = deathConfirmedBy(bio.bio, person.diedDate)
+      ? { ok: true, bio: bio.bio, imageUrl: bio.imageUrl || null }
+      : { ok: false, reason: 'Wikipedia doesn’t report the death yet' };
+  } catch (err) { value = { ok: false, reason: err.message }; }
+  deathChecks.set(key, { at: Date.now(), value });
+  if (!value.ok) console.log(`Tribute held for ${person.name}: ${value.reason}`);
+  return value;
+}
