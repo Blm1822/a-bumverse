@@ -12,6 +12,7 @@
 // /admin/render-test-short (render only) and /admin/upload-test-short
 // (render + upload as a private video) routes in server.js instead.
 
+import { verifiedDeath } from './wiki.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -53,14 +54,19 @@ export function yearsAgoHook(year, now = new Date()) {
   return Number.isFinite(n) && n > 0 ? `${n} year${n === 1 ? '' : 's'} ago today` : '';
 }
 
-function inMemoriamScript() {
-  const [artist] = inMemoriam(1);
-  if (!artist || hasPostedAboutItem('in_memoriam_yt', artist.id)) return null;
+async function inMemoriamScript() {
+  // Newest unposted death that Wikipedia confirms (see verifiedDeath in wiki.js).
+  let artist = null, check = null;
+  for (const a of inMemoriam(6).filter((x) => !hasPostedAboutItem('in_memoriam_yt', x.id))) {
+    check = await verifiedDeath(a);
+    if (check.ok) { artist = a; break; }
+  }
+  if (!artist) return null;
   const year = artist.diedDate ? artist.diedDate.slice(0, 4) : '';
   // Their own photo first (if we have one), then a career-spanning run of
   // album covers - a retrospective feel rather than one static image.
   const albumCovers = artistAlbumCoversForRetrospective(artist.id, 4);
-  const imageUrls = [artist.imageUrl, ...albumCovers].filter(Boolean);
+  const imageUrls = [artist.imageUrl || check.imageUrl, ...albumCovers].filter(Boolean);
   // Returning a truthy-but-imageless object here would make
   // `inMemoriamScript() || onThisDayScript() || trendingScript()` in
   // buildDailyShort() short-circuit on this pick forever - since a never-
@@ -216,7 +222,7 @@ export async function buildDailyShort() {
     }
     return trendingScript();
   };
-  const script = inMemoriamScript() || (hasPostedToday(PLATFORM, todayUTC()) ? null : daily());
+  const script = (await inMemoriamScript()) || (hasPostedToday(PLATFORM, todayUTC()) ? null : daily());
   if (!script) return skipped('Nothing new to cover today (already posted about everything current In Memoriam/On This Day/Trending picks have to offer, or none of today\'s picks have usable images).');
   return renderShort(script);
 }

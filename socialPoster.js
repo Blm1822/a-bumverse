@@ -10,6 +10,7 @@
 // (see bluesky.js) just means this quietly does nothing, same "best-effort"
 // shape as every other optional integration in this app.
 
+import { verifiedDeath } from './wiki.js';
 import { inMemoriam, onThisDayAlbumsForSocial, trendingAlbumsForSocial, hasPostedToday, hasPostedAboutItem, recordSocialPost } from './db.js';
 import { postToBluesky, truncateForBluesky } from './bluesky.js';
 
@@ -27,9 +28,12 @@ function spotifySearchUrl(query) {
   return `https://open.spotify.com/search/${encodeURIComponent(query)}`;
 }
 
-function inMemoriamPost() {
-  const [artist] = inMemoriam(1);
-  if (!artist || hasPostedAboutItem('in_memoriam', artist.id)) return null;
+async function inMemoriamPost() {
+  let artist = null;
+  for (const a of inMemoriam(6).filter((x) => !hasPostedAboutItem('in_memoriam', x.id))) {
+    if ((await verifiedDeath(a)).ok) { artist = a; break; }
+  }
+  if (!artist) return null;
   const year = artist.diedDate ? artist.diedDate.slice(0, 4) : '';
   const url = `${SITE_URL}/artist/${artist.id}`;
   const listenUrl = spotifySearchUrl(artist.name);
@@ -94,7 +98,7 @@ export async function checkAndPostDaily() {
     // (and posted) unconditionally, ahead of and regardless of the daily cap
     // below; hasPostedAboutItem still guarantees the same artist never posts
     // twice, so this can't loop or repeat.
-    const memoriam = inMemoriamPost();
+    const memoriam = await inMemoriamPost();
     if (memoriam) {
       const ok = await postToBluesky(memoriam.text, memoriam.urls, memoriam.imageUrl, memoriam.imageAlt);
       if (ok) recordSocialPost(PLATFORM, date, memoriam.contentType, memoriam.itemId);
