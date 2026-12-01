@@ -119,6 +119,7 @@ async function albumFacts(album, year) {
     tracks: (full.tracks || []).length || null,
     credits,
     wikipedia: blurb ? blurb.slice(0, 900) : null,
+    genres: full.genres || [],
   };
 }
 
@@ -189,6 +190,7 @@ export async function buildEpisodeScript(now = new Date(), { maxStories = 7, max
       narration: text, writtenBy: by,
       imageUrls: [album.coverArtUrl, ...artistImages(players.slice(0, 4), 2)].filter(Boolean),
       url: `${SITE_URL}/album/${album.id}?ref=yt-weekly`, itemId: album.id,
+      musicStyle: musicStyle(facts.genres),
     });
   }
   const memoriam = [];
@@ -266,6 +268,35 @@ async function musicTracks() {
   return files.map((f) => path.join(MUSIC_DIR, f));
 }
 
+// Background music that fits the record: royalty-free instrumentals named by
+// style (blues-*.mp3, rock-*.mp3, ...; see assets/music/README.md). The
+// artists' own recordings can't be used: YouTube's Content ID would claim or
+// block the episode.
+export const MUSIC_STYLES = [
+  ['metal', /metal|hardcore|grindcore|djent|nu metal/],
+  ['hiphop', /hip hop|hip-hop|rap|trap|grime/],
+  ['blues', /blues/],
+  ['reggae', /reggae|ska|dub|dancehall|rocksteady/],
+  ['jazz', /jazz|swing|bebop|bossa/],
+  ['soul', /soul|funk|r&b|rhythm and blues|motown|disco|gospel/],
+  ['country', /country|bluegrass|americana|honky/],
+  ['folk', /folk|singer-songwriter|acoustic/],
+  ['electronic', /electronic|house|techno|synth|edm|trance|ambient/],
+  ['classical', /classical|baroque|orchestral|opera/],
+  ['pop', /pop|schlager|europop|dance/],
+  ['rock', /rock|punk|grunge|indie|alternative|new wave|beat/],
+];
+export function musicStyle(genres = []) {
+  const g = genres.join(' | ').toLowerCase();
+  return MUSIC_STYLES.find(([, re]) => re.test(g))?.[0] || null;
+}
+// Same style first (rotating so two segments don't repeat a track), else any track.
+export function pickMusic(tracks, style, i) {
+  const fit = style ? tracks.filter((t) => path.basename(t).toLowerCase().startsWith(style + '-')) : [];
+  const pool = fit.length ? fit : tracks;
+  return pool[i % pool.length];
+}
+
 async function download(url, dir, name) {
   const res = await fetch(url, { headers: { 'User-Agent': 'Albumverse/1.0 (albumverse.com)' } });
   if (!res.ok) throw new Error(`image ${res.status}`);
@@ -292,7 +323,7 @@ export async function renderEpisode(script) {
     const out = path.join(dir, `s${i}.mp4`);
     await renderVideo({
       imagePaths: imgs, title: seg.title, subtitle: seg.subtitle, narrationPath,
-      musicPath: tracks[i % tracks.length], durationSeconds: seconds, outPath: out,
+      musicPath: pickMusic(tracks, seg.musicStyle, i), durationSeconds: seconds, outPath: out,
       landscape: true, musicVolume: seg.kind === 'memoriam' ? 0.08 : 0.14, // quieter under the tributes
     });
     parts.push({ seg, out });
