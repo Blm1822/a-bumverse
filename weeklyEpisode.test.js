@@ -67,3 +67,15 @@ test('a narration cut off mid-sentence is trimmed to the last full sentence', as
   assert.equal(wholeSentences('A first sentence here. A second one, a bit longer. Today, one of those names belongs'), 'A first sentence here. A second one, a bit longer.');
   assert.equal(wholeSentences('All done.'), 'All done.');
 });
+
+test('background music matches the album’s style, falling back to any track', async () => {
+  const { musicStyle, pickMusic } = await import('./weeklyEpisode.js');
+  assert.equal(musicStyle(['Delta Blues', 'Folk']), 'blues');
+  assert.equal(musicStyle(['Nu Metal', 'Alternative Rock']), 'metal');
+  assert.equal(musicStyle(['Roots Reggae']), 'reggae');
+  assert.equal(musicStyle(['Europop']), 'pop');
+  assert.equal(musicStyle([]), null);
+  const tracks = ['/m/blues-a.mp3', '/m/blues-b.mp3', '/m/rock-a.mp3', '/m/any.mp3'];
+  assert.equal(pickMusic(tracks, 'blues', 1), '/m/blues-b.mp3');
+  assert.equal(pickMusic(tracks, 'jazz', 0), '/m/blues-a.mp3', 'no jazz tracks: any track');
+});
