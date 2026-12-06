@@ -19,7 +19,8 @@ import { searchSetlists } from './setlistfm.js';
 import { startSocialPoster } from './socialPoster.js';
 import { fork } from 'node:child_process';
 import { buildDailyShort, startYoutubePoster, renderShort, tributeScript, alreadyTributed, recordShortPosted } from './youtubeShort.js';
-import { setArtistLifespan, artistAlbumCoversForRetrospective, artistImages } from './db.js';
+import { setArtistLifespan, artistAlbumCoversForRetrospective, artistImages, isBotRequest } from './db.js';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { startWikidataDeathCheck, checkForDeaths } from './wikidataDeaths.js';
 import { uploadShort } from './youtube.js';
 import { getArtistBio, looksMusical } from './wiki.js';
@@ -139,6 +140,44 @@ const LOCAL_RESULT_FLOOR = 6; // below this, also ask MusicBrainz live and merge
 const MBID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 app.set('trust proxy', 1); // needed for correct client IPs behind Railway's proxy
+
+// ---- Load protection (Dec 5 2026: a crawler asking for several artist/album
+// pages a second kept the CPU pinned and real visitors got timeouts) ----
+// How far behind the server is running right now, in ms (90th percentile of
+// the last few seconds).
+const loopDelay = monitorEventLoopDelay({ resolution: 50 });
+loopDelay.enable();
+let lagMs = 0;
+setInterval(() => { lagMs = loopDelay.percentile(90) / 1e6; loopDelay.reset(); }, 2000).unref();
+
+const PAGE_RE = /^\/(artist|album|song|person|people|genre|decade|user)\//;
+const SHED_BOTS_AT_MS = 300;    // busy: crawlers wait, people still get through
+const SHED_ALL_AT_MS = 3000;    // swamped: only the home page and the app shell
+let shedCount = 0;
+setInterval(() => { if (shedCount) console.log(`load: turned away ${shedCount} page requests in the last minute (lag ${Math.round(lagMs)}ms)`); shedCount = 0; }, 60000).unref();
+
+app.use((req, res, next) => {
+  // The visitor gave up while this request waited its turn: don't build a page nobody will see.
+  if (req.socket?.destroyed) return;
+  if (req.method !== 'GET' || !PAGE_RE.test(req.path)) return next();
+  const crawler = isBotRequest(req.get('user-agent'), req.get('referer')) || (!req.get('referer') && !req.headers.cookie);
+  if (lagMs > SHED_ALL_AT_MS || (crawler && lagMs > SHED_BOTS_AT_MS)) {
+    shedCount++;
+    res.set('Retry-After', '120');
+    return res.status(503).type('text').send('Albumverse is busy. Please try again in a couple of minutes.');
+  }
+  next();
+});
+
+// One address asking for more than a page every 2 seconds, sustained, is a scraper.
+app.use(rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.method !== 'GET' || !PAGE_RE.test(req.path),
+  message: 'Too many pages too fast. Please slow down and try again in a minute.',
+}));
 
 // Every request that can fall through to a live MusicBrainz lookup (search misses,
 // unknown album ids) burns our shared ~1 req/sec MusicBrainz budget - throttle
