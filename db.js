@@ -364,6 +364,9 @@ if (!db.prepare('PRAGMA table_info(page_views)').all().map((c) => c.name).includ
 if (!db.prepare('PRAGMA table_info(page_views)').all().map((c) => c.name).includes('visitor')) {
   db.exec('ALTER TABLE page_views ADD COLUMN visitor TEXT;');
 }
+// Marking a scraper's views (live, during page requests) looks rows up by
+// visitor; without this index every lookup read the whole table (Dec 2026).
+db.exec('CREATE INDEX IF NOT EXISTS idx_pageviews_visitor ON page_views(visitor);');
 const VISITOR_SECRET = randomBytes(16).toString('hex');
 export function visitorId(ip, ua) {
   if (!ip) return null;
@@ -382,48 +385,52 @@ const BOT_DISTINCT_PATHS_PER_UA_DAY = 100;
 // day or makes 150+ page views in a day (rule added Nov 30 2026).
 const BOT_SAME_PATH_PER_DAY = 40;
 const BOT_VIEWS_PER_DAY = 150;
+// Only the last 2 days are re-checked: older views were judged on earlier passes,
+// and scanning the whole history every 15 minutes froze the site (Dec 5 2026).
+const RECHECK_DAYS = 2;
 export function reclassifyBotTraffic() {
+  const since = db.prepare("SELECT datetime('now', ?) AS t").get(`-${RECHECK_DAYS} days`).t;
   const volumetric = db
     .prepare(
       `SELECT user_agent as userAgent, date(created_at) as day
        FROM page_views
-       WHERE is_bot = 0 AND user_agent IS NOT NULL AND visitor IS NULL
+       WHERE created_at >= ? AND is_bot = 0 AND user_agent IS NOT NULL AND visitor IS NULL
        GROUP BY user_agent, day
        HAVING COUNT(DISTINCT path) > ?`
     )
-    .all(BOT_DISTINCT_PATHS_PER_UA_DAY);
+    .all(since, BOT_DISTINCT_PATHS_PER_UA_DAY);
   const markDayBot = db.prepare(
-    "UPDATE page_views SET is_bot = 1 WHERE is_bot = 0 AND visitor IS NULL AND user_agent = ? AND date(created_at) = ?"
+    "UPDATE page_views SET is_bot = 1 WHERE created_at >= ? AND is_bot = 0 AND visitor IS NULL AND user_agent = ? AND date(created_at) = ?"
   );
   let n = 0;
   // Rows with a visitor id: judge each visitor on their own.
   const byVisitor = db.prepare(
-    `SELECT visitor FROM page_views WHERE is_bot = 0 AND visitor IS NOT NULL
+    `SELECT visitor FROM page_views WHERE created_at >= ? AND is_bot = 0 AND visitor IS NOT NULL
      GROUP BY visitor HAVING COUNT(DISTINCT path) > ?`
-  ).all(BOT_DISTINCT_PATHS_PER_DAY);
+  ).all(since, BOT_DISTINCT_PATHS_PER_DAY);
   const markVisitor = db.prepare('UPDATE page_views SET is_bot = 1 WHERE is_bot = 0 AND visitor = ?');
   for (const r of byVisitor) n += Number(markVisitor.run(r.visitor).changes);
   const repeaters = db.prepare(
-    `SELECT visitor FROM page_views WHERE is_bot = 0 AND visitor IS NOT NULL GROUP BY visitor HAVING COUNT(*) > ?
-     UNION SELECT visitor FROM page_views WHERE is_bot = 0 AND visitor IS NOT NULL GROUP BY visitor, path HAVING COUNT(*) > ?`
-  ).all(BOT_VIEWS_PER_DAY, BOT_SAME_PATH_PER_DAY);
+    `SELECT visitor FROM page_views WHERE created_at >= ? AND is_bot = 0 AND visitor IS NOT NULL GROUP BY visitor HAVING COUNT(*) > ?
+     UNION SELECT visitor FROM page_views WHERE created_at >= ? AND is_bot = 0 AND visitor IS NOT NULL GROUP BY visitor, path HAVING COUNT(*) > ?`
+  ).all(since, BOT_VIEWS_PER_DAY, since, BOT_SAME_PATH_PER_DAY);
   for (const r of repeaters) n += Number(markVisitor.run(r.visitor).changes);
   // Older rows (no visitor id): by browser ID and day, as before.
-  for (const r of volumetric) n += Number(markDayBot.run(r.userAgent, r.day).changes);
+  for (const r of volumetric) n += Number(markDayBot.run(since, r.userAgent, r.day).changes);
   // Direct album/artist opens, per browser ID and day (rule added Nov 2026).
   const direct = db.prepare(
     `SELECT user_agent as ua, date(created_at) as day FROM page_views
-     WHERE is_bot = 0 AND user_agent IS NOT NULL AND referrer IS NULL AND (path LIKE '/album/%' OR path LIKE '/artist/%')
+     WHERE created_at >= ? AND is_bot = 0 AND user_agent IS NOT NULL AND referrer IS NULL AND (path LIKE '/album/%' OR path LIKE '/artist/%')
      GROUP BY user_agent, day HAVING COUNT(DISTINCT path) > ?`
-  ).all(DIRECT_DEEP_PER_UA_DAY);
+  ).all(since, DIRECT_DEEP_PER_UA_DAY);
   const markDirect = db.prepare(
-    `UPDATE page_views SET is_bot = 1 WHERE is_bot = 0 AND user_agent = ? AND referrer IS NULL
+    `UPDATE page_views SET is_bot = 1 WHERE created_at >= ? AND is_bot = 0 AND user_agent = ? AND referrer IS NULL
      AND (path LIKE '/album/%' OR path LIKE '/artist/%') AND date(created_at) = ?`
   );
-  for (const r of direct) n += Number(markDirect.run(r.ua, r.day).changes);
+  for (const r of direct) n += Number(markDirect.run(since, r.ua, r.day).changes);
   // Old desktop browser IDs, forged referrers and template searches (rules
   // added Nov 2026), judged by the date of each view.
-  const rows = db.prepare('SELECT id, user_agent, referrer, query, created_at FROM page_views WHERE is_bot = 0').all();
+  const rows = db.prepare('SELECT id, user_agent, referrer, query, created_at FROM page_views WHERE created_at >= ? AND is_bot = 0').all(since);
   const markBot = db.prepare('UPDATE page_views SET is_bot = 1 WHERE id = ?');
   db.exec('BEGIN');
   try {
@@ -439,7 +446,7 @@ export function reclassifyBotTraffic() {
     db.exec('ROLLBACK');
     throw err;
   }
-  db.prepare("UPDATE events SET is_bot = 1 WHERE is_bot = 0 AND path = '/search' AND detail LIKE '%{search_term_string}%'").run();
+  db.prepare("UPDATE events SET is_bot = 1 WHERE created_at >= ? AND is_bot = 0 AND path = '/search' AND detail LIKE '%{search_term_string}%'").run(since);
   return n;
 }
 
@@ -686,7 +693,7 @@ export function albumsNeedingSongCredits(limit = 50) {
     .prepare(
       `WITH v AS (
          SELECT substr(path, 8) AS mbid, COUNT(*) AS n FROM page_views
-         WHERE path LIKE '/album/%' AND is_bot = 0 GROUP BY path
+         WHERE created_at >= datetime('now', '-30 days') AND path LIKE '/album/%' AND is_bot = 0 GROUP BY path
        )
        SELECT al.mbid AS id, al.title, COALESCE(v.n, 0) AS views
        FROM albums al LEFT JOIN v ON v.mbid = al.mbid
@@ -1331,9 +1338,9 @@ function trackDirectDeep(ua, p, referrer) {
     directCounts.flagged.add(ua);
     directCounts.seen.delete(ua);
     db.prepare(
-      `UPDATE page_views SET is_bot = 1 WHERE is_bot = 0 AND user_agent = ? AND referrer IS NULL
+      `UPDATE page_views SET is_bot = 1 WHERE created_at >= ? AND is_bot = 0 AND user_agent = ? AND referrer IS NULL
        AND (path LIKE '/album/%' OR path LIKE '/artist/%') AND date(created_at) = ?`
-    ).run(ua, day);
+    ).run(day, ua, day);
     return true;
   }
   return false;
@@ -1393,7 +1400,7 @@ export function nextPeopleToEnrich(limit = 20) {
   return db.prepare(
     `WITH views AS (
        SELECT substr(path, 9) AS mbid, COUNT(*) AS n FROM page_views
-       WHERE path LIKE '/artist/%' AND created_at >= datetime('now', '-30 days')
+       WHERE created_at >= datetime('now', '-30 days') AND path LIKE '/artist/%' AND is_bot = 0
        GROUP BY path
      )
      SELECT a.mbid, a.name, COALESCE(v.n, 0) AS views FROM artists a
