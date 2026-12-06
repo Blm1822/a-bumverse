@@ -314,7 +314,7 @@ const FAKE_SELF_REFERRER_RE = /^http:\/\/(www\.)?albumverse\.com(\/|$)|^https?:\
 // Google; only bots try it literally.
 const TEMPLATE_QUERY_RE = /\{search_term_string\}/i;
 
-function isBotRequest(ua, referrer, query = null) {
+export function isBotRequest(ua, referrer, query = null) {
   return !ua || BOT_UA_RE.test(ua) || (!!referrer && (BOT_REFERRER_RE.test(referrer) || FAKE_SELF_REFERRER_RE.test(referrer)))
     || isOldDesktopBrowser(ua) || (!!query && TEMPLATE_QUERY_RE.test(String(query)));
 }
