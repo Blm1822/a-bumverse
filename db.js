@@ -465,8 +465,41 @@ export function reclassifyBotTraffic() {
     throw err;
   }
   db.prepare("UPDATE events SET is_bot = 1 WHERE created_at >= ? AND is_bot = 0 AND path = '/search' AND detail LIKE '%{search_term_string}%'").run(since);
+  n += markInternalOnlyVisitors(since);
   return n;
 }
+
+// A person's first page of a visit comes from a search, a link or nowhere;
+// only the pages after it come from Albumverse itself. A visitor whose every
+// view that day came from an Albumverse page is a crawler walking the site's
+// links (Dec 1-3 2026: 10-15k such views a day were counted as people).
+const INTERNAL_REF_SQL = "(referrer LIKE 'https://albumverse.com%' OR referrer LIKE 'https://www.albumverse.com%')";
+export function markInternalOnlyVisitors(sinceIso) {
+  const rows = db.prepare(
+    `SELECT visitor, date(created_at) AS day FROM page_views
+     WHERE created_at >= ? AND is_bot = 0 AND visitor IS NOT NULL
+     GROUP BY visitor, day
+     HAVING SUM(CASE WHEN ${INTERNAL_REF_SQL} THEN 1 ELSE 0 END) = COUNT(*)`
+  ).all(sinceIso);
+  const mark = db.prepare('UPDATE page_views SET is_bot = 1 WHERE visitor = ? AND date(created_at) = ? AND is_bot = 0');
+  let n = 0;
+  db.exec('BEGIN');
+  try {
+    for (const r of rows) n += Number(mark.run(r.visitor, r.day).changes);
+    db.exec('COMMIT');
+  } catch (err) { db.exec('ROLLBACK'); throw err; }
+  return n;
+}
+
+// One pass over the last 30 days, once (the regular re-check only looks back 2).
+export function backfillInternalOnlyOnce() {
+  if (getAppStateRaw('bot_internal_only_backfill') === 'done') return 0;
+  const n = markInternalOnlyVisitors(db.prepare("SELECT datetime('now', '-30 days') AS t").get().t);
+  setAppStateRaw('bot_internal_only_backfill', 'done');
+  return n;
+}
+const getAppStateRaw = (k) => db.prepare('SELECT value FROM app_state WHERE key = ?').get(k)?.value ?? null;
+const setAppStateRaw = (k, v) => db.prepare('INSERT INTO app_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
 
 // Live version of the same volume rule: count each browser ID's distinct pages
 // today in memory, so a scraper is caught after its 100th page instead of at

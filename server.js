@@ -19,7 +19,7 @@ import { searchSetlists } from './setlistfm.js';
 import { startSocialPoster } from './socialPoster.js';
 import { fork } from 'node:child_process';
 import { buildDailyShort, startYoutubePoster, renderShort, tributeScript, alreadyTributed, recordShortPosted } from './youtubeShort.js';
-import { setArtistLifespan, artistAlbumCoversForRetrospective, artistImages, isBotRequest, pruneOldBotViews } from './db.js';
+import { setArtistLifespan, artistAlbumCoversForRetrospective, artistImages, isBotRequest, pruneOldBotViews, backfillInternalOnlyOnce } from './db.js';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { startWikidataDeathCheck, checkForDeaths } from './wikidataDeaths.js';
 import { uploadShort } from './youtube.js';
@@ -1407,6 +1407,11 @@ function warmAnalytics() {
     goalCache = { at: Date.now(), host, data: goalSummary(30, host) };
   } catch (e) { console.log('analytics warm-up failed: ' + e.message); }
 }
+// Once: re-check the last 30 days for crawlers that only followed internal links.
+setTimeout(() => {
+  try { const n = backfillInternalOnlyOnce(); if (n) console.log(`bots: ${n} internal-link crawler views from the last 30 days re-marked`); }
+  catch (e) { console.log('internal-link bot backfill failed: ' + e.message); }
+}, 45 * 1000).unref();
 setTimeout(() => { warmAnalytics(); setInterval(warmAnalytics, 9 * 60 * 1000).unref(); }, 60 * 1000).unref();
 app.get('/analytics', requireAnalyticsAuth, (req, res) => {
   const s = analyticsSummary();
