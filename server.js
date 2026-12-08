@@ -1389,9 +1389,12 @@ app.get('/admin/outreach', requireAnalyticsAuth, (req, res) => {
     </table></body></html>`);
 });
 
+let goalCache = { at: 0, host: '', data: null }; // see analyticsSummary: heavy queries, cached 10 min
 app.get('/analytics', requireAnalyticsAuth, (req, res) => {
   const s = analyticsSummary();
-  const g = goalSummary(30, req.get('host') || 'albumverse.com');
+  const host = req.get('host') || 'albumverse.com';
+  if (!goalCache.data || goalCache.host !== host || Date.now() - goalCache.at > 10 * 60 * 1000) goalCache = { at: Date.now(), host, data: goalSummary(30, host) };
+  const g = goalCache.data;
   const dbStats = stats();
   const row = (label, n) => `<tr><td>${escapeAttr(label)}</td><td>${n}</td></tr>`;
   const html = `<!doctype html><html><head><meta charset="utf-8" />
@@ -1457,11 +1460,11 @@ app.get('/analytics', requireAnalyticsAuth, (req, res) => {
     <table>${s.recentSignups.map((u) => row(u.username, u.createdAt)).join('') || '<tr><td>No signups yet</td></tr>'}</table>
     <h2>Daily views (last 14 days)</h2>
     <table>${s.dailyCounts.map((d) => row(d.day, d.n)).join('')}</table>
-    <h2>Top albums / artists</h2>
+    <h2>Top albums / artists (30 days)</h2>
     <table>${s.topPages.map((p) => row(p.label || p.path, p.n)).join('') || '<tr><td>No data yet</td></tr>'}</table>
-    <h2>Top searches</h2>
+    <h2>Top searches (30 days)</h2>
     <table>${s.topSearches.map((q) => row(q.query, q.n)).join('') || '<tr><td>No data yet</td></tr>'}</table>
-    <h2>Top referrers</h2>
+    <h2>Top referrers (30 days)</h2>
     <table>${s.topReferrers.map((r) => row(r.referrer, r.n)).join('') || '<tr><td>No data yet</td></tr>'}</table>
     <h2>Top user-agents (last 2 days)</h2>
     <table>${s.topUserAgents.map((u) => row(`${u.userAgent} (${u.distinctPaths} distinct pages)`, u.n)).join('') || '<tr><td>No data yet</td></tr>'}</table>
