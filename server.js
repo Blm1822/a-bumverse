@@ -1398,10 +1398,20 @@ app.get('/admin/outreach', requireAnalyticsAuth, (req, res) => {
 });
 
 let goalCache = { at: 0, host: '', data: null }; // see analyticsSummary: heavy queries, cached 10 min
+// Work the numbers out in the background (a minute after start, then every
+// 10 minutes) so opening /analytics never waits on them, even after a restart.
+function warmAnalytics() {
+  try {
+    analyticsSummary();
+    const host = goalCache.host || 'albumverse.com';
+    goalCache = { at: Date.now(), host, data: goalSummary(30, host) };
+  } catch (e) { console.log('analytics warm-up failed: ' + e.message); }
+}
+setTimeout(() => { warmAnalytics(); setInterval(warmAnalytics, 9 * 60 * 1000).unref(); }, 60 * 1000).unref();
 app.get('/analytics', requireAnalyticsAuth, (req, res) => {
   const s = analyticsSummary();
   const host = req.get('host') || 'albumverse.com';
-  if (!goalCache.data || goalCache.host !== host || Date.now() - goalCache.at > 10 * 60 * 1000) goalCache = { at: Date.now(), host, data: goalSummary(30, host) };
+  if (!goalCache.data || (goalCache.host !== host && !/albumverse\.com$/.test(host))) goalCache = { at: Date.now(), host, data: goalSummary(30, host) };
   const g = goalCache.data;
   const dbStats = stats();
   const row = (label, n) => `<tr><td>${escapeAttr(label)}</td><td>${n}</td></tr>`;
@@ -1455,7 +1465,7 @@ app.get('/analytics', requireAnalyticsAuth, (req, res) => {
     </div>
     <p style="color: #6b6584; font-size: 12px; margin-top: 10px;">
       All numbers above are human traffic only (bots/crawlers/scanners filtered out by user-agent and telltale referrers).
-      Separately: ${s.botViewsLast7d} bot views in the last 7 days, ${s.botViewsTotal} all-time
+      Separately: ${s.botViewsLast7d} bot views in the last 7 days, ${s.botViewsTotal} in the last 14
       &mdash; that's mostly search engines indexing the site, which is a good sign, not a problem.
     </p>
     <h2>Signed-up users</h2>
