@@ -30,7 +30,7 @@ test('old desktop browser IDs are bots; current ones and old phones are not', ()
 test('one visitor opening 100+ different pages becomes a bot; many people sharing a browser ID do not', () => {
   const before = human();
   // 30 real people on the same iPhone + Safari, 5 pages each = 150 distinct pages for that browser ID.
-  for (let u = 0; u < 30; u++) for (let i = 0; i < 5; i++) db.logPageView({ path: `/album/p${u}-${i}`, referrer: 'https://albumverse.com/', userAgent: IPHONE, ip: `10.0.0.${u}` });
+  for (let u = 0; u < 30; u++) for (let i = 0; i < 5; i++) db.logPageView({ path: `/album/p${u}-${i}`, referrer: i ? 'https://albumverse.com/' : 'https://www.google.com/', userAgent: IPHONE, ip: `10.0.0.${u}` }); // each visit lands first, then clicks around
   assert.equal(human() - before, 150);
   // One scraper with the same ID from one address.
   for (let i = 0; i < 130; i++) db.logPageView({ path: `/artist/s${i}`, userAgent: IPHONE, ip: '203.0.113.9' });
@@ -129,4 +129,20 @@ test('cleanup removes only crawler views older than 14 days; human views stay', 
   assert.equal(db.pruneOldBotViews(5000), 1);
   assert.equal(db.pruneOldBotViews(5000), 0);
   assert.deepEqual(left(), [[0, 2], [1, 1]]); // both human views and the recent crawler view remain
+});
+
+test('a visitor whose every view that day came from an Albumverse page is a crawler', () => {
+  const raw = db.default;
+  const add = (visitor, referrer) => raw.prepare("INSERT INTO page_views (path, referrer, is_bot, visitor, created_at) VALUES ('/album/x', ?, 0, ?, datetime('now', '-1 hours'))").run(referrer, visitor);
+  // crawler: internal links only
+  add('crawl-1', 'https://albumverse.com/artist/a'); add('crawl-1', 'https://albumverse.com/album/b');
+  // person: lands from Google, then clicks around
+  add('person-1', 'https://www.google.com/'); add('person-1', 'https://albumverse.com/album/x');
+  // person: typed the address, then clicked
+  add('person-2', null); add('person-2', 'https://www.albumverse.com/');
+  db.markInternalOnlyVisitors(raw.prepare("SELECT datetime('now', '-1 days') AS t").get().t);
+  const bots = (v) => raw.prepare('SELECT SUM(is_bot) AS b, COUNT(*) AS n FROM page_views WHERE visitor = ?').get(v);
+  assert.deepEqual({ ...bots('crawl-1') }, { b: 2, n: 2 });
+  assert.equal(bots('person-1').b, 0);
+  assert.equal(bots('person-2').b, 0);
 });
