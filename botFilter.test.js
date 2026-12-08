@@ -118,3 +118,15 @@ test('one visitor hammering the same page (e.g. /search) 40+ times in a day is a
   assert.equal(db.isBotTraffic(MAC, null, null, '198.51.100.99'), true);
   assert.equal(db.isBotTraffic(MAC, null, null, '198.51.100.7'), false);
 });
+
+test('cleanup removes only crawler views older than 14 days; human views stay', () => {
+  const raw = db.default;
+  const add = (isBot, ago) => raw.prepare("INSERT INTO page_views (path, is_bot, created_at) VALUES ('/prune-test', ?, datetime('now', ?))").run(isBot, ago);
+  add(1, '-30 days'); add(1, '-20 days'); add(1, '-3 days'); add(0, '-30 days'); add(0, '-1 days');
+  const left = () => raw.prepare("SELECT is_bot, COUNT(*) AS n FROM page_views WHERE path = '/prune-test' GROUP BY is_bot ORDER BY is_bot").all().map((r) => [r.is_bot, r.n]);
+  assert.deepEqual(left(), [[0, 2], [1, 3]]);
+  assert.equal(db.pruneOldBotViews(1), 1);   // batches: one at a time here
+  assert.equal(db.pruneOldBotViews(5000), 1);
+  assert.equal(db.pruneOldBotViews(5000), 0);
+  assert.deepEqual(left(), [[0, 2], [1, 1]]); // both human views and the recent crawler view remain
+});

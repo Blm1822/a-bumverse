@@ -19,7 +19,7 @@ import { searchSetlists } from './setlistfm.js';
 import { startSocialPoster } from './socialPoster.js';
 import { fork } from 'node:child_process';
 import { buildDailyShort, startYoutubePoster, renderShort, tributeScript, alreadyTributed, recordShortPosted } from './youtubeShort.js';
-import { setArtistLifespan, artistAlbumCoversForRetrospective, artistImages, isBotRequest } from './db.js';
+import { setArtistLifespan, artistAlbumCoversForRetrospective, artistImages, isBotRequest, pruneOldBotViews } from './db.js';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { startWikidataDeathCheck, checkForDeaths } from './wikidataDeaths.js';
 import { uploadShort } from './youtube.js';
@@ -154,6 +154,14 @@ const PAGE_RE = /^\/(artist|album|song|person|people|genre|decade|user)\//;
 const SHED_BOTS_AT_MS = 300;    // busy: crawlers wait, people still get through
 const SHED_ALL_AT_MS = 3000;    // swamped: only the home page and the app shell
 let shedCount = 0;
+// Old crawler rows: 5,000 every 20 seconds while there's a backlog, then a
+// check every 10 minutes (see pruneOldBotViews).
+(function pruneLoop() {
+  let removed = 0;
+  try { removed = pruneOldBotViews(5000); } catch (e) { console.log('prune: failed: ' + e.message); }
+  if (removed) console.log(`prune: removed ${removed} old crawler page views`);
+  setTimeout(pruneLoop, removed === 5000 ? 20000 : 10 * 60 * 1000).unref();
+})();
 setInterval(() => { if (shedCount) console.log(`load: turned away ${shedCount} page requests in the last minute (lag ${Math.round(lagMs)}ms)`); shedCount = 0; }, 60000).unref();
 
 app.use((req, res, next) => {
