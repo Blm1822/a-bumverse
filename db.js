@@ -367,6 +367,9 @@ if (!db.prepare('PRAGMA table_info(page_views)').all().map((c) => c.name).includ
 // Marking a scraper's views (live, during page requests) looks rows up by
 // visitor; without this index every lookup read the whole table (Dec 2026).
 db.exec('CREATE INDEX IF NOT EXISTS idx_pageviews_visitor ON page_views(visitor);');
+// Human-only questions (analytics, goals) jump straight to is_bot = 0 rows
+// instead of wading through hundreds of thousands of crawler rows a day.
+db.exec('CREATE INDEX IF NOT EXISTS idx_pageviews_bot_created ON page_views(is_bot, created_at);');
 const VISITOR_SECRET = randomBytes(16).toString('hex');
 export function visitorId(ip, ua) {
   if (!ip) return null;
