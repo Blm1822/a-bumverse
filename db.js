@@ -1598,12 +1598,17 @@ function analyticsSummaryUncached() {
 
   const topPages = db
     .prepare(
-      `SELECT pv.path as path, COUNT(*) as n, COALESCE(al.title, ar.name) as label
-       FROM page_views pv
-       LEFT JOIN albums al ON pv.path = '/album/' || al.mbid
-       LEFT JOIN artists ar ON pv.path = '/artist/' || ar.mbid
-       WHERE pv.created_at >= datetime('now', '-30 days') AND pv.is_bot = 0 AND (pv.path LIKE '/album/%' OR pv.path LIKE '/artist/%')
-       GROUP BY pv.path ORDER BY n DESC LIMIT 15`
+      // Count first, then name only the top 15 (joining every view to albums /
+      // artists on '/album/' || mbid can't use an index and never finished).
+      `WITH top AS (
+         SELECT path, COUNT(*) AS n FROM page_views
+         WHERE created_at >= datetime('now', '-30 days') AND is_bot = 0 AND (path LIKE '/album/%' OR path LIKE '/artist/%')
+         GROUP BY path ORDER BY n DESC LIMIT 15)
+       SELECT top.path AS path, top.n AS n, COALESCE(al.title, ar.name) AS label
+       FROM top
+       LEFT JOIN albums al ON al.mbid = substr(top.path, 8) AND top.path LIKE '/album/%'
+       LEFT JOIN artists ar ON ar.mbid = substr(top.path, 9) AND top.path LIKE '/artist/%'
+       ORDER BY top.n DESC`
     )
     .all();
 
