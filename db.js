@@ -1584,7 +1584,7 @@ export function goalSummary(days = 30, host = 'albumverse.com') {
 // main thread (the whole site waits). Dec 7 2026: the page had stopped loading.
 let _analyticsCache = { at: 0, data: null };
 export function analyticsSummary() {
-  const ttl = process.env.NODE_TEST_CONTEXT ? 0 : 10 * 60 * 1000; // tests always read fresh numbers
+  const ttl = process.env.NODE_TEST_CONTEXT ? 0 : 12 * 60 * 1000; // tests always read fresh numbers; refreshed in the background every 9 min
   if (_analyticsCache.data && Date.now() - _analyticsCache.at < ttl) return _analyticsCache.data;
   const data = analyticsSummaryUncached();
   _analyticsCache = { at: Date.now(), data };
@@ -1601,7 +1601,9 @@ function analyticsSummaryUncached() {
   const last7d = db.prepare("SELECT COUNT(*) as n FROM page_views WHERE created_at >= datetime('now', '-7 days') AND is_bot = 0").get().n;
 
   const botViewsLast7d = db.prepare("SELECT COUNT(*) as n FROM page_views WHERE created_at >= datetime('now', '-7 days') AND is_bot = 1").get().n;
-  const botViewsTotal = db.prepare('SELECT COUNT(*) as n FROM page_views WHERE is_bot = 1').get().n;
+  // Crawler views are only kept 14 days (pruneOldBotViews), and counting the whole
+  // backlog took long enough to time the page out.
+  const botViewsTotal = db.prepare("SELECT COUNT(*) as n FROM page_views WHERE is_bot = 1 AND created_at >= datetime('now', '-14 days')").get().n;
 
   const dailyCounts = db
     .prepare(
