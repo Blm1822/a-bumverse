@@ -1562,23 +1562,33 @@ export function goalSummary(days = 30, host = 'albumverse.com') {
   };
 }
 
+// Cached: these queries scan a very large table, and SQLite runs them on the
+// main thread (the whole site waits). Dec 7 2026: the page had stopped loading.
+let _analyticsCache = { at: 0, data: null };
 export function analyticsSummary() {
+  const ttl = process.env.NODE_TEST_CONTEXT ? 0 : 10 * 60 * 1000; // tests always read fresh numbers
+  if (_analyticsCache.data && Date.now() - _analyticsCache.at < ttl) return _analyticsCache.data;
+  const data = analyticsSummaryUncached();
+  _analyticsCache = { at: Date.now(), data };
+  return data;
+}
+function analyticsSummaryUncached() {
   // Primary numbers are human-only (is_bot = 0) - bot crawl volume is real
   // traffic in the server-load sense but tells you nothing about visitor
   // interest, which is what this dashboard exists to answer. Bot counts are
   // still surfaced separately below so crawl activity (a genuinely useful
   // SEO signal - it means search engines are indexing the site) isn't lost.
   const totalViews = db.prepare('SELECT COUNT(*) as n FROM page_views WHERE is_bot = 0').get().n;
-  const today = db.prepare("SELECT COUNT(*) as n FROM page_views WHERE is_bot = 0 AND created_at >= datetime('now', 'start of day')").get().n;
-  const last7d = db.prepare("SELECT COUNT(*) as n FROM page_views WHERE is_bot = 0 AND created_at >= datetime('now', '-7 days')").get().n;
+  const today = db.prepare("SELECT COUNT(*) as n FROM page_views WHERE created_at >= datetime('now', 'start of day') AND is_bot = 0").get().n;
+  const last7d = db.prepare("SELECT COUNT(*) as n FROM page_views WHERE created_at >= datetime('now', '-7 days') AND is_bot = 0").get().n;
 
-  const botViewsLast7d = db.prepare("SELECT COUNT(*) as n FROM page_views WHERE is_bot = 1 AND created_at >= datetime('now', '-7 days')").get().n;
+  const botViewsLast7d = db.prepare("SELECT COUNT(*) as n FROM page_views WHERE created_at >= datetime('now', '-7 days') AND is_bot = 1").get().n;
   const botViewsTotal = db.prepare('SELECT COUNT(*) as n FROM page_views WHERE is_bot = 1').get().n;
 
   const dailyCounts = db
     .prepare(
       `SELECT substr(created_at, 1, 10) as day, COUNT(*) as n
-       FROM page_views WHERE is_bot = 0 AND created_at >= datetime('now', '-14 days')
+       FROM page_views WHERE created_at >= datetime('now', '-14 days') AND is_bot = 0
        GROUP BY day ORDER BY day ASC`
     )
     .all();
@@ -1589,7 +1599,7 @@ export function analyticsSummary() {
        FROM page_views pv
        LEFT JOIN albums al ON pv.path = '/album/' || al.mbid
        LEFT JOIN artists ar ON pv.path = '/artist/' || ar.mbid
-       WHERE pv.is_bot = 0 AND (pv.path LIKE '/album/%' OR pv.path LIKE '/artist/%')
+       WHERE pv.created_at >= datetime('now', '-30 days') AND pv.is_bot = 0 AND (pv.path LIKE '/album/%' OR pv.path LIKE '/artist/%')
        GROUP BY pv.path ORDER BY n DESC LIMIT 15`
     )
     .all();
@@ -1597,7 +1607,7 @@ export function analyticsSummary() {
   const topSearches = db
     .prepare(
       `SELECT query, COUNT(*) as n FROM page_views
-       WHERE is_bot = 0 AND path = '/search' AND query IS NOT NULL AND query != ''
+       WHERE created_at >= datetime('now', '-30 days') AND is_bot = 0 AND path = '/search' AND query IS NOT NULL AND query != ''
        GROUP BY query ORDER BY n DESC LIMIT 15`
     )
     .all();
@@ -1605,7 +1615,7 @@ export function analyticsSummary() {
   const topReferrers = db
     .prepare(
       `SELECT referrer, COUNT(*) as n FROM page_views
-       WHERE is_bot = 0 AND referrer IS NOT NULL AND referrer != ''
+       WHERE created_at >= datetime('now', '-30 days') AND is_bot = 0 AND referrer IS NOT NULL AND referrer != ''
        GROUP BY referrer ORDER BY n DESC LIMIT 10`
     )
     .all();
