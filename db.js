@@ -370,6 +370,21 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_pageviews_visitor ON page_views(visitor)
 // Human-only questions (analytics, goals) jump straight to is_bot = 0 rows
 // instead of wading through hundreds of thousands of crawler rows a day.
 db.exec('CREATE INDEX IF NOT EXISTS idx_pageviews_bot_created ON page_views(is_bot, created_at);');
+
+// Crawler page views are only needed for a couple of weeks (the bot re-check
+// looks at 2 days, the dashboard at 7). Older ones are deleted a batch at a
+// time so the table stops growing (~300k crawler rows a day in Dec 2026)
+// without ever locking the site for long. Human views are never touched.
+// BOT_VIEWS_KEEP_DAYS=0 turns the cleanup off.
+const BOT_KEEP_DAYS = Number(process.env.BOT_VIEWS_KEEP_DAYS ?? 14);
+export function pruneOldBotViews(batch = 5000) {
+  if (!(BOT_KEEP_DAYS > 0)) return 0;
+  const r = db.prepare(
+    `DELETE FROM page_views WHERE rowid IN (
+       SELECT rowid FROM page_views WHERE is_bot = 1 AND created_at < datetime('now', ?) LIMIT ?)`
+  ).run(`-${BOT_KEEP_DAYS} days`, batch);
+  return Number(r.changes);
+}
 const VISITOR_SECRET = randomBytes(16).toString('hex');
 export function visitorId(ip, ua) {
   if (!ip) return null;
