@@ -642,7 +642,7 @@ export function albumsNeedingSongCredits(limit = 50) {
     .prepare(
       `WITH v AS (
          SELECT substr(path, 8) AS mbid, COUNT(*) AS n FROM page_views
-         WHERE created_at >= datetime('now', '-30 days') AND path LIKE '/album/%' AND is_bot = 0 GROUP BY path
+         WHERE created_at >= datetime('now', '-30 days') AND path LIKE '/album/%' AND path NOT LIKE '/album/%/%' AND is_bot = 0 GROUP BY path
        )
        SELECT al.mbid AS id, al.title, COALESCE(v.n, 0) AS views
        FROM albums al LEFT JOIN v ON v.mbid = al.mbid
@@ -1839,14 +1839,16 @@ function excludeClassicalSql(prefix = '') {
 export function featuredArtist() {
   const topViewed = db
     .prepare(
-      `SELECT a.mbid as id, a.name, a.disambiguation, ${ARTIST_IMAGE_SQL} as imageUrl
-       FROM page_views pv
-       JOIN artists a ON pv.path = '/artist/' || a.mbid
-       WHERE pv.is_bot = 0 AND pv.created_at >= datetime('now', '-7 days')
-       GROUP BY a.mbid
-       HAVING imageUrl IS NOT NULL
-       ORDER BY COUNT(pv.id) DESC
-       LIMIT 1`
+      // Count views per page first (index range), then look the top few up by
+      // id. Joining on '/artist/' || a.mbid made SQLite pair every view with
+      // every artist and froze the site for minutes (Dec 10 2026).
+      `SELECT * FROM (
+         SELECT a.mbid as id, a.name, a.disambiguation, ${ARTIST_IMAGE_SQL} as imageUrl, top.n
+         FROM (SELECT substr(path, 9) AS mbid, COUNT(*) AS n FROM page_views
+               WHERE is_bot = 0 AND created_at >= datetime('now', '-7 days') AND path LIKE '/artist/%' AND path NOT LIKE '/artist/%/%'
+               GROUP BY path ORDER BY n DESC LIMIT 50) top
+         JOIN artists a ON a.mbid = top.mbid
+       ) WHERE imageUrl IS NOT NULL ORDER BY n DESC LIMIT 1`
     )
     .get();
   if (topViewed) return topViewed;
@@ -1877,13 +1879,12 @@ export function trendingAlbums(limit = 20) {
   return db
     .prepare(
       `SELECT al.mbid as id, al.title, al.type, al.release_date as date, al.artist_credit as artist, al.cover_art_url as coverArtUrl${ratingCols('al.')},
-       COUNT(pv.id) as views
-       FROM page_views pv
-       JOIN albums al ON pv.path = '/album/' || al.mbid
-       WHERE pv.is_bot = 0 AND pv.created_at >= datetime('now', '-7 days')
-       GROUP BY al.mbid
-       ORDER BY views DESC
-       LIMIT ?`
+       top.n as views
+       FROM (SELECT substr(path, 8) AS mbid, COUNT(*) AS n FROM page_views
+               WHERE is_bot = 0 AND created_at >= datetime('now', '-7 days') AND path LIKE '/album/%' AND path NOT LIKE '/album/%/%'
+               GROUP BY path ORDER BY n DESC LIMIT ?) top
+       JOIN albums al ON al.mbid = top.mbid
+       ORDER BY views DESC`
     )
     .all(limit);
 }
@@ -1896,16 +1897,15 @@ export function trendingAlbumsForSocial(limit = 20) {
   return db
     .prepare(
       `SELECT al.mbid as id, al.title, al.type, al.release_date as date, al.artist_credit as artist, al.cover_art_url as coverArtUrl,
-       COUNT(pv.id) as views
-       FROM page_views pv
-       JOIN albums al ON pv.path = '/album/' || al.mbid
-       WHERE pv.is_bot = 0 AND pv.created_at >= datetime('now', '-7 days')
-         AND ${excludeClassicalSql('al.')}
-       GROUP BY al.mbid
-       ORDER BY views DESC
-       LIMIT ?`
+       top.n as views
+       FROM (SELECT substr(path, 8) AS mbid, COUNT(*) AS n FROM page_views
+               WHERE is_bot = 0 AND created_at >= datetime('now', '-7 days') AND path LIKE '/album/%' AND path NOT LIKE '/album/%/%'
+               GROUP BY path ORDER BY n DESC LIMIT ?) top
+       JOIN albums al ON al.mbid = top.mbid
+       WHERE ${excludeClassicalSql('al.')}
+       ORDER BY views DESC LIMIT ?`
     )
-    .all(limit);
+    .all(limit * 5, limit);
 }
 
 // Requires a minimum number of ratings before an album can appear, same idea
