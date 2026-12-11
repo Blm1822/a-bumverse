@@ -148,6 +148,24 @@ app.set('trust proxy', 1); // needed for correct client IPs behind Railway's pro
 // the last few seconds).
 const loopDelay = monitorEventLoopDelay({ resolution: 50 });
 loopDelay.enable();
+// Watchdog: a separate thread notices when this thread stops responding and
+// says so in the log while it's happening (the slow-SQL and "slow:" lines
+// name the cause once it ends).
+{
+  const beat = new Int32Array(new SharedArrayBuffer(4));
+  setInterval(() => { Atomics.store(beat, 0, Math.floor(Date.now() / 1000) % 2147483647); }, 500).unref();
+  const dog = new Worker(`
+    const { workerData } = require('node:worker_threads');
+    const beat = new Int32Array(workerData);
+    setInterval(() => {
+      const last = Atomics.load(beat, 0);
+      const stuck = Math.floor(Date.now() / 1000) % 2147483647 - last;
+      // writeSync to stdout directly: a worker's console.log goes through the stuck thread
+      if (last && stuck >= 5) require('node:fs').writeSync(1, 'watchdog: site thread stuck for ' + stuck + 's\\n');
+    }, 5000);
+  `, { eval: true, workerData: beat.buffer });
+  dog.unref();
+}
 let lagMs = 0;
 // Times a piece of work that runs on the site's only thread and logs it when it
 // holds everything up, so a freeze in the logs names its cause.
