@@ -1,6 +1,7 @@
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { spawn } from 'node:child_process';
+import { Worker } from 'node:worker_threads';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -148,6 +149,15 @@ app.set('trust proxy', 1); // needed for correct client IPs behind Railway's pro
 const loopDelay = monitorEventLoopDelay({ resolution: 50 });
 loopDelay.enable();
 let lagMs = 0;
+// Times a piece of work that runs on the site's only thread and logs it when it
+// holds everything up, so a freeze in the logs names its cause.
+function timed(name, fn) {
+  const t0 = Date.now();
+  try { return fn(); } finally {
+    const ms = Date.now() - t0;
+    if (ms > 1500) console.log(`slow: ${name} held the site for ${(ms / 1000).toFixed(1)}s`);
+  }
+}
 setInterval(() => { lagMs = loopDelay.percentile(90) / 1e6; loopDelay.reset(); }, 2000).unref();
 
 const PAGE_RE = /^\/(artist|album|song|person|people|genre|decade|user)\//;
@@ -158,7 +168,7 @@ let shedCount = 0;
 // check every 10 minutes (see pruneOldBotViews).
 (function pruneLoop() {
   let removed = 0;
-  try { removed = pruneOldBotViews(5000); } catch (e) { console.log('prune: failed: ' + e.message); }
+  try { removed = timed('crawler cleanup', () => pruneOldBotViews(5000)); } catch (e) { console.log('prune: failed: ' + e.message); }
   if (removed) console.log(`prune: removed ${removed} old crawler page views`);
   setTimeout(pruneLoop, removed === 5000 ? 20000 : 10 * 60 * 1000).unref();
 })();
@@ -1306,42 +1316,42 @@ app.get('/search', (req, res) => {
 // Sitemap index + chunks: Google reads at most 50,000 URLs per sitemap file, and the
 // catalog (artists + albums) can pass that. /sitemap.xml lists the chunk files.
 const SITEMAP_CHUNK = 40000;
-// Built at most every 6 hours: song pages made the list big enough that
-// rebuilding it on every crawler request would hold up the whole server.
-// Requests always get the last list; a stale one is rebuilt a moment later,
-// outside the request, so a crawler can never make a visitor wait on it.
+// Built at most every 6 hours, on a separate thread (sitemapWorker.js): the
+// song list joins the whole credits table and once took ~16 minutes, which
+// froze the site (Dec 10 2026). Requests get the last finished list; before
+// the first one is ready, the sitemap answers 503 so Google simply retries.
 let sitemapCache = { at: 0, base: '', list: [] };
-let sitemapRebuild = null;
-function sitemapUrlEntries(base) {
-  if (!sitemapCache.list.length || sitemapCache.base !== base) {
-    sitemapCache = { at: Date.now(), base, list: buildSitemapEntries(base) };
-  } else if (Date.now() - sitemapCache.at > 6 * 3600 * 1000 && !sitemapRebuild) {
-    sitemapRebuild = setTimeout(() => {
-      try { sitemapCache = { at: Date.now(), base, list: buildSitemapEntries(base) }; } catch (err) { console.error('sitemap rebuild failed', err.message); }
-      sitemapRebuild = null;
-    }, 1000);
+let sitemapWorker = null;
+let sitemapBuilding = false;
+function requestSitemapBuild(base) {
+  if (sitemapBuilding) return;
+  sitemapBuilding = true;
+  if (!sitemapWorker) {
+    sitemapWorker = new Worker(new URL('./sitemapWorker.js', import.meta.url));
+    sitemapWorker.unref();
+    sitemapWorker.on('message', (m) => {
+      sitemapBuilding = false;
+      if (m.error) return console.error(`sitemap build failed after ${Math.round(m.ms / 1000)}s: ${m.error}`);
+      sitemapCache = { at: Date.now(), base: m.base, list: m.list };
+      console.log(`sitemap: ${m.list.length} URLs built in ${Math.round(m.ms / 1000)}s (background thread)`);
+    });
+    sitemapWorker.on('error', (err) => { console.error('sitemap worker crashed:', err.message); sitemapWorker = null; sitemapBuilding = false; });
+    sitemapWorker.on('exit', () => { sitemapWorker = null; sitemapBuilding = false; });
   }
-  return sitemapCache.list;
+  sitemapWorker.postMessage({ base });
 }
-function buildSitemapEntries(base) {
-  // Every browse/category page plus every artist and album. Category pages catch timely
-  // searches (In Memoriam right after a death) and evergreen decade/genre queries.
-  const staticPages = ['/', '/people', '/people?role=producer', '/people?role=songwriter', '/people?role=performer', '/people?role=engineering',
-    '/trending', '/top-rated', '/on-this-day', '/in-memoriam', '/artists', '/recent'];
-  const out = staticPages.map((p) => ({ loc: `${base}${p}` }));
-  for (const { decade } of decadeCounts()) out.push({ loc: `${base}/decade/${decade}` });
-  for (const { genre } of genreCounts(100)) out.push({ loc: `${base}/genre?name=${encodeURIComponent(genre)}` });
-  // people whose full career was just filled in carry a lastmod, so Google re-reads them
-  for (const a of sitemapArtists()) out.push({ loc: `${base}/artist/${a.id}`, lastmod: a.lastmod || null });
-  for (const al of sitemapAlbums()) out.push({ loc: `${base}/album/${al.id}`, lastmod: al.lastmod || null });
-  for (const s of sitemapSongs()) out.push({ loc: `${base}/album/${s.albumId}/track/${encodeURIComponent(s.pos)}` });
-  return out;
+function sitemapUrlEntries(base) {
+  const fresh = sitemapCache.list.length && sitemapCache.base === base && Date.now() - sitemapCache.at < 6 * 3600 * 1000;
+  if (!fresh) requestSitemapBuild(base);
+  return sitemapCache.base === base ? sitemapCache.list : [];
 }
 const xmlEsc = (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
 app.get('/sitemap.xml', (req, res) => {
   const base = `${req.protocol}://${req.get('host')}`;
-  const n = Math.max(1, Math.ceil(sitemapUrlEntries(base).length / SITEMAP_CHUNK));
+  const ready = sitemapUrlEntries(base);
+  if (!ready.length) return res.set('Retry-After', '300').status(503).type('text/plain').send('Sitemap is being built, try again in a few minutes.');
+  const n = Math.max(1, Math.ceil(ready.length / SITEMAP_CHUNK));
   const items = Array.from({ length: n }, (_, i) => `<sitemap><loc>${base}/sitemaps/${i + 1}.xml</loc></sitemap>`);
   res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  ${items.join('\n  ')}\n</sitemapindex>`);
 });
@@ -1350,6 +1360,7 @@ app.get('/sitemaps/:n.xml', (req, res) => {
   const base = `${req.protocol}://${req.get('host')}`;
   const i = parseInt(req.params.n, 10) - 1;
   const all = sitemapUrlEntries(base);
+  if (!all.length) return res.set('Retry-After', '300').status(503).type('text/plain').send('Sitemap is being built, try again in a few minutes.');
   const chunk = all.slice(i * SITEMAP_CHUNK, (i + 1) * SITEMAP_CHUNK);
   if (!Number.isInteger(i) || i < 0 || !chunk.length) return res.status(404).type('text/plain').send('not found');
   const urls = chunk.map((u) => `<url><loc>${xmlEsc(u.loc)}</loc>${u.lastmod ? `<lastmod>${xmlEsc(u.lastmod)}</lastmod>` : ''}</url>`);
@@ -1402,14 +1413,14 @@ let goalCache = { at: 0, host: '', data: null }; // see analyticsSummary: heavy 
 // 10 minutes) so opening /analytics never waits on them, even after a restart.
 function warmAnalytics() {
   try {
-    analyticsSummary();
+    timed('analytics summary', () => analyticsSummary());
     const host = goalCache.host || 'albumverse.com';
-    goalCache = { at: Date.now(), host, data: goalSummary(30, host) };
+    goalCache = { at: Date.now(), host, data: timed('analytics goals', () => goalSummary(30, host)) };
   } catch (e) { console.log('analytics warm-up failed: ' + e.message); }
 }
 // Once: re-check the last 30 days for crawlers that only followed internal links.
 setTimeout(() => {
-  try { const n = backfillInternalOnlyOnce(); if (n) console.log(`bots: ${n} internal-link crawler views from the last 30 days re-marked`); }
+  try { const n = timed('crawler backfill', () => backfillInternalOnlyOnce()); if (n) console.log(`bots: ${n} internal-link crawler views from the last 30 days re-marked`); }
   catch (e) { console.log('internal-link bot backfill failed: ' + e.message); }
 }, 45 * 1000).unref();
 setTimeout(() => { warmAnalytics(); setInterval(warmAnalytics, 9 * 60 * 1000).unref(); }, 60 * 1000).unref();
@@ -1728,7 +1739,7 @@ app.listen(PORT, () => {
   // anything the live checks missed, e.g. across a restart).
   const reclass = () => {
     try {
-      const n = reclassifyBotTraffic();
+      const n = timed('bot re-check', () => reclassifyBotTraffic());
       if (n) console.log(`bot filter: reclassified ${n} page views as bot traffic`);
     } catch (err) {
       console.error('bot reclassify failed', err.message);
