@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { searchLocal, countSearchLocal, getAlbumLocal, albumExists, upsertArtist, upsertAlbum, setAlbumCredits, markEnriched, markSongCredits, stats, recentlyAdded, listArtists, getArtistLocal, setArtistBio, sitemapAlbums, sitemapArtists, logPageView, analyticsSummary, featuredArtist, trendingSearches, decadeCounts, albumsByDecade, countAlbumsByDecade, listArtistsPage, countArtistsWithAlbums, recentlyAddedPage, genreCounts, albumsByGenre, similarAlbums, similarArtists, randomAlbumId, trendingAlbums, topRatedAlbums, createUser, getUserByUsername, createSession, getSessionUser, deleteSession, upsertReview, deleteReview, getUserReviewForAlbum, albumRatingSummary, getReviewsForAlbum, countReviewsForAlbum, getPublicUser, getReviewsByUser, countReviewsByUser, recentReviews, onThisDayAlbums, countOnThisDayAlbums, inMemoriam, countInMemoriam, updatePasswordHash, setRecoveryCodeHash, deleteSessionsForUser, deleteOtherSessionsForUser, addToWatchlist, removeFromWatchlist, isInWatchlist, getWatchlistAlbums, countWatchlistAlbums, getWatchlistArtists, countWatchlistArtists, getAppState, setAppState, findArtistsByName, logEvent, goalSummary, getPersonCredits, creditsFetchedAt, findArtistByExactName, searchPeople, collaboratorsFor, artistIdsByExactNames, browsePeople, countPeople, PEOPLE_ROLES, songsForPerson, isBotTraffic, reclassifyBotTraffic, markBotBatch, markTemplateSearchEvents, botRecheckSince, directBreakdown, sitemapSongs, outreachCandidates, shareCounts as db_shareCounts } from './db.js';
+import { searchLocal, countSearchLocal, getAlbumLocal, albumExists, upsertArtist, upsertAlbum, setAlbumCredits, markEnriched, markSongCredits, stats, recentlyAdded, listArtists, getArtistLocal, setArtistBio, sitemapAlbums, sitemapArtists, logPageView, analyticsSummary, featuredArtist, trendingSearches, decadeCounts, albumsByDecade, countAlbumsByDecade, listArtistsPage, countArtistsWithAlbums, recentlyAddedPage, genreCounts, albumsByGenre, similarAlbums, similarArtists, randomAlbumId, trendingAlbums, topRatedAlbums, createUser, getUserByUsername, createSession, getSessionUser, deleteSession, upsertReview, deleteReview, getUserReviewForAlbum, albumRatingSummary, getReviewsForAlbum, countReviewsForAlbum, getPublicUser, getReviewsByUser, countReviewsByUser, recentReviews, onThisDayAlbums, countOnThisDayAlbums, inMemoriam, countInMemoriam, updatePasswordHash, setRecoveryCodeHash, deleteSessionsForUser, deleteOtherSessionsForUser, addToWatchlist, removeFromWatchlist, isInWatchlist, getWatchlistAlbums, countWatchlistAlbums, getWatchlistArtists, countWatchlistArtists, getAppState, setAppState, findArtistsByName, logEvent, goalSummary, getPersonCredits, creditsFetchedAt, findArtistByExactName, searchPeople, collaboratorsFor, artistIdsByExactNames, browsePeople, countPeople, PEOPLE_ROLES, songsForPerson, isBotTraffic, reclassifyBotTraffic, runningSql, markBotBatch, markTemplateSearchEvents, botRecheckSince, directBreakdown, sitemapSongs, outreachCandidates, shareCounts as db_shareCounts } from './db.js';
 import { buildHome } from './home.js';
 import { personCard, badgeSvg } from './cards.js';
 import { summarizeCredits, creditsDescription, creditsTitle, creditsHtml, personSummary, personTitle, personDescription, personHtml, personCreditGroups, knownFor, songHasPage, songTitle, songDescription, songHtml } from './credits.js';
@@ -156,14 +156,19 @@ loopDelay.enable();
   setInterval(() => { Atomics.store(beat, 0, Math.floor(Date.now() / 1000) % 2147483647); }, 500).unref();
   const dog = new Worker(`
     const { workerData } = require('node:worker_threads');
-    const beat = new Int32Array(workerData);
+    const fs = require('node:fs');
+    const beat = new Int32Array(workerData.beat);
+    const sql = new Uint8Array(workerData.sql);
     setInterval(() => {
       const last = Atomics.load(beat, 0);
       const stuck = Math.floor(Date.now() / 1000) % 2147483647 - last;
+      if (!last || stuck < 5) return;
+      const end = sql.indexOf(0);
+      const running = Buffer.from(sql.slice(0, end < 0 ? sql.length : end)).toString();
       // writeSync to stdout directly: a worker's console.log goes through the stuck thread
-      if (last && stuck >= 5) require('node:fs').writeSync(1, 'watchdog: site thread stuck for ' + stuck + 's\\n');
+      fs.writeSync(1, 'watchdog: site thread stuck for ' + stuck + 's' + (running ? ' in SQL: ' + running : ' (not in SQL: JavaScript work)') + '\\n');
     }, 5000);
-  `, { eval: true, workerData: beat.buffer });
+  `, { eval: true, workerData: { beat: beat.buffer, sql: runningSql.buffer } });
   dog.unref();
 }
 let lagMs = 0;

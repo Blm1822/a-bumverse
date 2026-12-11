@@ -15,18 +15,31 @@ const db = new DatabaseSync(path.join(dataDir, 'imudb.sqlite'));
 // any that holds the site up for over 2 seconds is logged with its SQL.
 const SLOW_SQL_MS = Number(process.env.SLOW_SQL_MS || 2000);
 const slowLog = (sql, ms) => console.log(`slow SQL ${(ms / 1000).toFixed(1)}s: ${String(sql).replace(/\s+/g, ' ').slice(0, 220)}`);
+// The query running right now, readable from another thread (the server's
+// watchdog prints it while the site is stuck).
+export const runningSql = new Uint8Array(new SharedArrayBuffer(400));
+const enc = new TextEncoder();
+const setRunning = (sql) => {
+  const bytes = enc.encode(sql ? String(sql).replace(/\s+/g, ' ').slice(0, 390) : '');
+  runningSql.fill(0); runningSql.set(bytes.subarray(0, 399));
+};
+const timedCall = (sql, call) => {
+  setRunning(sql);
+  const t0 = Date.now();
+  try { return call(); } finally { setRunning(''); const ms = Date.now() - t0; if (ms > SLOW_SQL_MS) slowLog(sql, ms); }
+};
 {
   const prepare = db.prepare.bind(db);
   db.prepare = (sql) => {
     const st = prepare(sql);
     for (const fn of ['run', 'all', 'get']) {
       const orig = st[fn].bind(st);
-      st[fn] = (...args) => { const t0 = Date.now(); try { return orig(...args); } finally { const ms = Date.now() - t0; if (ms > SLOW_SQL_MS) slowLog(sql, ms); } };
+      st[fn] = (...args) => timedCall(sql, () => orig(...args));
     }
     return st;
   };
   const exec = db.exec.bind(db);
-  db.exec = (sql) => { const t0 = Date.now(); try { return exec(sql); } finally { const ms = Date.now() - t0; if (ms > SLOW_SQL_MS) slowLog(sql, ms); } };
+  db.exec = (sql) => timedCall(sql, () => exec(sql));
 }
 db.exec('PRAGMA foreign_keys = ON;');
 db.exec('PRAGMA journal_mode = WAL;'); // server + import script both touch this file concurrently
