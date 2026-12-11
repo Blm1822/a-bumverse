@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { searchLocal, countSearchLocal, getAlbumLocal, albumExists, upsertArtist, upsertAlbum, setAlbumCredits, markEnriched, markSongCredits, stats, recentlyAdded, listArtists, getArtistLocal, setArtistBio, sitemapAlbums, sitemapArtists, logPageView, analyticsSummary, featuredArtist, trendingSearches, decadeCounts, albumsByDecade, countAlbumsByDecade, listArtistsPage, countArtistsWithAlbums, recentlyAddedPage, genreCounts, albumsByGenre, similarAlbums, similarArtists, randomAlbumId, trendingAlbums, topRatedAlbums, createUser, getUserByUsername, createSession, getSessionUser, deleteSession, upsertReview, deleteReview, getUserReviewForAlbum, albumRatingSummary, getReviewsForAlbum, countReviewsForAlbum, getPublicUser, getReviewsByUser, countReviewsByUser, recentReviews, onThisDayAlbums, countOnThisDayAlbums, inMemoriam, countInMemoriam, updatePasswordHash, setRecoveryCodeHash, deleteSessionsForUser, deleteOtherSessionsForUser, addToWatchlist, removeFromWatchlist, isInWatchlist, getWatchlistAlbums, countWatchlistAlbums, getWatchlistArtists, countWatchlistArtists, getAppState, setAppState, findArtistsByName, logEvent, goalSummary, getPersonCredits, creditsFetchedAt, findArtistByExactName, searchPeople, collaboratorsFor, artistIdsByExactNames, browsePeople, countPeople, PEOPLE_ROLES, songsForPerson, isBotTraffic, reclassifyBotTraffic, directBreakdown, sitemapSongs, outreachCandidates, shareCounts as db_shareCounts } from './db.js';
+import { searchLocal, countSearchLocal, getAlbumLocal, albumExists, upsertArtist, upsertAlbum, setAlbumCredits, markEnriched, markSongCredits, stats, recentlyAdded, listArtists, getArtistLocal, setArtistBio, sitemapAlbums, sitemapArtists, logPageView, analyticsSummary, featuredArtist, trendingSearches, decadeCounts, albumsByDecade, countAlbumsByDecade, listArtistsPage, countArtistsWithAlbums, recentlyAddedPage, genreCounts, albumsByGenre, similarAlbums, similarArtists, randomAlbumId, trendingAlbums, topRatedAlbums, createUser, getUserByUsername, createSession, getSessionUser, deleteSession, upsertReview, deleteReview, getUserReviewForAlbum, albumRatingSummary, getReviewsForAlbum, countReviewsForAlbum, getPublicUser, getReviewsByUser, countReviewsByUser, recentReviews, onThisDayAlbums, countOnThisDayAlbums, inMemoriam, countInMemoriam, updatePasswordHash, setRecoveryCodeHash, deleteSessionsForUser, deleteOtherSessionsForUser, addToWatchlist, removeFromWatchlist, isInWatchlist, getWatchlistAlbums, countWatchlistAlbums, getWatchlistArtists, countWatchlistArtists, getAppState, setAppState, findArtistsByName, logEvent, goalSummary, getPersonCredits, creditsFetchedAt, findArtistByExactName, searchPeople, collaboratorsFor, artistIdsByExactNames, browsePeople, countPeople, PEOPLE_ROLES, songsForPerson, isBotTraffic, reclassifyBotTraffic, markBotBatch, markTemplateSearchEvents, botRecheckSince, directBreakdown, sitemapSongs, outreachCandidates, shareCounts as db_shareCounts } from './db.js';
 import { buildHome } from './home.js';
 import { personCard, badgeSvg } from './cards.js';
 import { summarizeCredits, creditsDescription, creditsTitle, creditsHtml, personSummary, personTitle, personDescription, personHtml, personCreditGroups, knownFor, songHasPage, songTitle, songDescription, songHtml } from './credits.js';
@@ -1316,6 +1316,36 @@ app.get('/search', (req, res) => {
 // Sitemap index + chunks: Google reads at most 50,000 URLs per sitemap file, and the
 // catalog (artists + albums) can pass that. /sitemap.xml lists the chunk files.
 const SITEMAP_CHUNK = 40000;
+// The bot re-check: rows are found on a background thread (botWorker.js,
+// read-only) and marked here 500 at a time, letting page requests in between.
+let botWorker = null;
+let botRecheckRunning = false;
+function runBotRecheck() {
+  if (botRecheckRunning) return;
+  botRecheckRunning = true;
+  if (!botWorker) {
+    botWorker = new Worker(new URL('./botWorker.js', import.meta.url));
+    botWorker.unref();
+    botWorker.on('message', (m) => {
+      if (m.error) { botRecheckRunning = false; return console.error(`bot re-check failed after ${Math.round(m.ms / 1000)}s: ${m.error}`); }
+      if (m.ms > 5000) console.log(`bot re-check: rows found in ${Math.round(m.ms / 1000)}s (background thread)`);
+      const ids = m.ids;
+      let n = 0;
+      const step = (i) => {
+        try { n += timed('bot marking', () => markBotBatch(ids.slice(i, i + 500))); } catch (err) { console.error('bot marking failed', err.message); }
+        if (i + 500 < ids.length) return setImmediate(step, i + 500);
+        try { markTemplateSearchEvents(botRecheckSince()); } catch {}
+        if (n) console.log(`bot filter: reclassified ${n} page views as bot traffic`);
+        botRecheckRunning = false;
+      };
+      step(0);
+    });
+    botWorker.on('error', (err) => { console.error('bot re-check thread crashed:', err.message); botWorker = null; botRecheckRunning = false; });
+    botWorker.on('exit', () => { botWorker = null; botRecheckRunning = false; });
+  }
+  botWorker.postMessage({ since: botRecheckSince() });
+}
+
 // Built at most every 6 hours, on a separate thread (sitemapWorker.js): the
 // song list joins the whole credits table and once took ~16 minutes, which
 // froze the site (Dec 10 2026). Requests get the last finished list; before
@@ -1737,14 +1767,7 @@ app.listen(PORT, () => {
   startPersonEnricher();
   // Re-check stored traffic for scrapers now and every 15 minutes (catches
   // anything the live checks missed, e.g. across a restart).
-  const reclass = () => {
-    try {
-      const n = timed('bot re-check', () => reclassifyBotTraffic());
-      if (n) console.log(`bot filter: reclassified ${n} page views as bot traffic`);
-    } catch (err) {
-      console.error('bot reclassify failed', err.message);
-    }
-  };
+  const reclass = () => runBotRecheck();
   setTimeout(reclass, 20000).unref();
   setInterval(reclass, 15 * 60000).unref();
   startSongCreditsRefresh();
