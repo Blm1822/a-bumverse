@@ -11,6 +11,23 @@ const dataDir = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 
 const db = new DatabaseSync(path.join(dataDir, 'imudb.sqlite'));
+// Freeze finder (Dec 10 2026): every query on this connection is timed, and
+// any that holds the site up for over 2 seconds is logged with its SQL.
+const SLOW_SQL_MS = Number(process.env.SLOW_SQL_MS || 2000);
+const slowLog = (sql, ms) => console.log(`slow SQL ${(ms / 1000).toFixed(1)}s: ${String(sql).replace(/\s+/g, ' ').slice(0, 220)}`);
+{
+  const prepare = db.prepare.bind(db);
+  db.prepare = (sql) => {
+    const st = prepare(sql);
+    for (const fn of ['run', 'all', 'get']) {
+      const orig = st[fn].bind(st);
+      st[fn] = (...args) => { const t0 = Date.now(); try { return orig(...args); } finally { const ms = Date.now() - t0; if (ms > SLOW_SQL_MS) slowLog(sql, ms); } };
+    }
+    return st;
+  };
+  const exec = db.exec.bind(db);
+  db.exec = (sql) => { const t0 = Date.now(); try { return exec(sql); } finally { const ms = Date.now() - t0; if (ms > SLOW_SQL_MS) slowLog(sql, ms); } };
+}
 db.exec('PRAGMA foreign_keys = ON;');
 db.exec('PRAGMA journal_mode = WAL;'); // server + import script both touch this file concurrently
 db.exec('PRAGMA busy_timeout = 5000;');
