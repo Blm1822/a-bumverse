@@ -290,7 +290,8 @@ if (!db.prepare('PRAGMA table_info(page_views)').all().map((c) => c.name).includ
   // BOT_REFERRER_RE was added after is_bot already existed on most databases,
   // so rows logged in between never got checked against it - reclassify them
   // now rather than leaving scanner traffic stuck counted as human forever.
-  const suspects = db.prepare('SELECT id, referrer FROM page_views WHERE is_bot = 0 AND referrer IS NOT NULL').all();
+  // Last 2 days only: the full history took 6 s on every start (Dec 10 2026).
+  const suspects = db.prepare("SELECT id, referrer FROM page_views WHERE is_bot = 0 AND referrer IS NOT NULL AND created_at >= datetime('now', '-2 days')").all();
   const markBot = db.prepare('UPDATE page_views SET is_bot = 1 WHERE id = ?');
   for (const r of suspects) {
     if (BOT_REFERRER_RE.test(r.referrer)) markBot.run(r.id);
@@ -464,11 +465,17 @@ if (!db.prepare('PRAGMA table_info(albums)').all().map((c) => c.name).includes('
 // performer credited with a MusicBrainz id their own stub artist row, even for
 // albums imported before clickable credits existed, so old and new data both
 // link through to a real page.
-db.exec(`
-  INSERT OR IGNORE INTO artists (mbid, name)
-  SELECT DISTINCT tc.artist_mbid, tc.name FROM track_credits tc
-  WHERE tc.artist_mbid IS NOT NULL
-`);
+// Run once: it scans every track credit (64 s on Dec 10 2026) and ran on every
+// start of the site and of every background script, locking the database each
+// time. New credits already add their stub artists as they're saved.
+if (!db.prepare("SELECT 1 FROM app_state WHERE key = 'stub_artists_backfilled'").get()) {
+  db.exec(`
+    INSERT OR IGNORE INTO artists (mbid, name)
+    SELECT DISTINCT tc.artist_mbid, tc.name FROM track_credits tc
+    WHERE tc.artist_mbid IS NOT NULL
+  `);
+  db.prepare("INSERT OR REPLACE INTO app_state (key, value) VALUES ('stub_artists_backfilled', '1')").run();
+}
 
 // Both server.js and scripts/import.js import this module, and a purged-on-
 // read cache still leaks rows nobody ever reads again once they've expired -
