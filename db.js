@@ -277,7 +277,7 @@ if (!userColumns.includes('recovery_code_hash')) {
 }
 
 import { BOT_UA_RE, BOT_REFERRER_RE, FAKE_SELF_REFERRER_RE, TEMPLATE_QUERY_RE, isOldDesktopBrowser, isBotRequest, findBotRowIds, RECHECK_DAYS, BOT_DISTINCT_PATHS_PER_DAY, BOT_VIEWS_PER_DAY, BOT_SAME_PATH_PER_DAY, DIRECT_DEEP_PER_UA_DAY } from './botRules.js';
-export { oldBrowserCutoffs, isStaleIPhone, isOldDesktopBrowser, isBotRequest } from './botRules.js';
+export { oldBrowserCutoffs, isStaleIPhone, isOldDesktopBrowser, isOldAndroidChrome, isOldBrowser, isBotRequest } from './botRules.js';
 
 
 // Migration for DBs created before bot-traffic detection existed. Existing
