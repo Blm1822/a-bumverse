@@ -57,7 +57,10 @@ export function personShort(person, groups, siteUrl) {
 
 // "Who played on X?": producers, two or three musicians with instruments, writers.
 export function albumShort(album, groups, siteUrl, personImages = []) {
-  const g = (k) => (groups || []).find((x) => x.key === k)?.people || [];
+  // MusicBrainz uses bracketed placeholders like "[unknown]" and "[anonymous]";
+  // they must never be read out (Dec 2026: "Produced by [unknown] and Walter Legge").
+  const real = (p) => p && p.name && !/^\[.*\]$/.test(String(p.name).trim());
+  const g = (k) => ((groups || []).find((x) => x.key === k)?.people || []).filter(real);
   const main = (people) => people.filter((p) => !(p.roles || []).every((r) => /assist|executive|associate|additional|coordinat/i.test(r)));
   const producers = main(g('producers')).slice(0, 2).map((p) => p.name);
   const writers = g('writers').slice(0, 3).map((p) => p.name);

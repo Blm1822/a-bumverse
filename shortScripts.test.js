@@ -57,3 +57,13 @@ test('rotation: On This Day 4 days a week, album credits 2, songwriter 1', () =>
   assert.equal(firsts.filter((k) => k === 'album').length, 2);
   assert.equal(firsts.filter((k) => k === 'on_this_day').length, 4);
 });
+
+test('albumShort never reads out MusicBrainz placeholders like [unknown]', () => {
+  const groups = [
+    { key: 'producers', people: [{ name: '[unknown]', roles: ['producer'] }, { name: 'Walter Legge', roles: ['producer'] }] },
+    { key: 'musicians', people: [{ name: 'Emanuel Bay', roles: ['piano'] }, { name: '[anonymous]', roles: ['violin'] }] },
+  ];
+  const s = albumShort({ id: 'a', title: '10 CDs', artist: 'Jascha Heifetz', date: '2010', coverArtUrl: 'x' }, groups, 'https://albumverse.com');
+  assert.ok(!/\[/.test(s.narration), s.narration);
+  assert.match(s.narration, /Produced by Walter Legge\./);
+});
