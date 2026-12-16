@@ -79,3 +79,18 @@ test('background music matches the album’s style, falling back to any track', 
   assert.equal(pickMusic(tracks, 'blues', 1), '/m/blues-b.mp3');
   assert.equal(pickMusic(tracks, 'jazz', 0), '/m/blues-a.mp3', 'no jazz tracks: any track');
 });
+
+test('tribute check reads the article intro when the summary drops the dates (Kevin Godley, Dec 2026)', async () => {
+  const { verifiedDeath, titleFromWikiUrl } = await import('./wiki.js');
+  assert.equal(titleFromWikiUrl('https://en.wikipedia.org/wiki/Kevin_Godley'), 'Kevin Godley');
+  const bio = { bio: 'Kevin Michael Godley was an English musician, songwriter and music video director.', wikiUrl: 'https://en.wikipedia.org/wiki/Kevin_Godley' };
+  const intro = 'Kevin Michael Godley (7 October 1945 – 6 December 2026) was an English musician, songwriter and music video director.';
+  let asked = null;
+  const ok = await verifiedDeath({ id: 'g', name: 'Kevin Godley', diedDate: '2026-12-05' },
+    { getArtistBio: async () => bio, fetchIntro: async (t) => { asked = t; return intro; } });
+  assert.equal(ok.ok, true);
+  assert.equal(asked, 'Kevin Godley');
+  const alive = await verifiedDeath({ id: 'm', name: 'Mahmood', diedDate: '2026-11-27' },
+    { getArtistBio: async () => ({ bio: 'Mahmood is an Italian singer.', wikiUrl: 'https://en.wikipedia.org/wiki/Mahmood' }), fetchIntro: async () => 'Alessandro Mahmoud (born 12 September 1992) is an Italian singer.' });
+  assert.equal(alive.ok, false, 'a living singer is still held');
+});
