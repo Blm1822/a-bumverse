@@ -47,7 +47,7 @@ export function personShort(person, groups, siteUrl) {
     hook: `${name}\n${verb} these?`,
     title: `Albums you didn't know ${name} ${verb}`.slice(0, 95),
     subtitle: picks.map((p) => strip(p.title)).slice(0, 3).join(' · '),
-    narration: `${name} ${verb} ${list(parts)}. That's ${total} albums of credits. See them all on Albumverse.`,
+    narration: `${name} ${verb} ${list(parts)}. That's ${total} albums of credits. See them all on albumverse.com.`,
     imageUrls: picks.map((p) => cover(p.id)),
     contentType: 'person_credits_yt',
     itemId: person.id,
@@ -71,7 +71,7 @@ export function albumShort(album, groups, siteUrl, personImages = []) {
   if (producers.length) lines.push(`Produced by ${list(producers)}.`);
   if (musicians.length) lines.push(`${list(musicians)}.`);
   if (writers.length) lines.push(`Written by ${list(writers)}.`);
-  lines.push('Every credit is on Albumverse.');
+  lines.push('Every credit is on albumverse.com.');
   return {
     hook: 'Who played\non this?',
     title: `Who played on ${album.title}?`.slice(0, 95),
@@ -88,11 +88,11 @@ export function albumShort(album, groups, siteUrl, personImages = []) {
 export function rotation(date = new Date()) {
   const start = Date.UTC(date.getUTCFullYear(), 0, 0);
   const day = Math.floor((date.getTime() - start) / 86400000);
-  // Weighted by what's working on YouTube (late Nov 2026): "Who played on <album>"
-  // and On This Day get 500-1,400 views; "Albums you didn't know <songwriter> wrote"
-  // gets ~40-110. So album and On This Day alternate, and the songwriter format
-  // runs once a week. The rest of the list is the fallback order for that day.
-  const week = ['album', 'on_this_day', 'album', 'on_this_day', 'album', 'on_this_day', 'person'];
+  // Weighted by what's working on YouTube. Mid-Dec 2026: On This Day ~860 views in
+  // 48 hours vs ~75-85 for "Who played on" and "Albums you didn't know", so On
+  // This Day runs 4 days a week, album credits 2, songwriter 1. The rest of the
+  // list is the fallback order for that day. (In Memoriam always goes first, outside this.)
+  const week = ['on_this_day', 'album', 'on_this_day', 'on_this_day', 'album', 'on_this_day', 'person'];
   const first = week[day % week.length];
   return [first, ...['album', 'on_this_day', 'person'].filter((k) => k !== first)];
 }

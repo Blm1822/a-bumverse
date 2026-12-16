@@ -83,7 +83,7 @@ async function inMemoriamScript() {
     hook: tributeHook(artist.name, born, year),
     title: `Remembering ${artist.name}`,
     subtitle: year ? `d. ${year}` : '',
-    narration: `Remembering ${artist.name}${year ? `, who passed away in ${year}` : ''}. Explore their full discography on Albumverse.`,
+    narration: `Remembering ${artist.name}${year ? `, who passed away in ${year}` : ''}. Explore their full discography on albumverse.com.`,
     imageUrls,
     contentType: 'in_memoriam_yt',
     itemId: artist.id,
@@ -114,7 +114,7 @@ function onThisDayScript() {
     hook: yearsAgoHook(year),
     title: `On This Day: ${album.title}`,
     subtitle: `${album.artist} · ${year}`,
-    narration: `On this day in ${year}, ${album.artist} released "${album.title}." See the full tracklist and credits on Albumverse.`,
+    narration: `On this day in ${year}, ${album.artist} released "${album.title}." See the full tracklist and credits on albumverse.com.`,
     imageUrls,
     contentType: 'on_this_day_yt',
     itemId: album.id,
@@ -339,7 +339,7 @@ export function tributeScript({ person, band, diedDate, role, note, bandCovers =
   const narration = [
     `Remembering ${who}, who passed away on ${fmtDate(diedDate)}${age ? `, at ${age}` : ''}.`,
     note ? String(note).trim().replace(/([^.!?])$/, '$1.') : '',
-    'See every record he played on, wrote and produced on Albumverse.',
+    'See every record he played on, wrote and produced on albumverse.com.',
   ].filter(Boolean).join(' ');
   const imageUrls = [person.imageUrl, ...bandCovers, ...ownCovers].filter(Boolean).slice(0, 6);
   return {
