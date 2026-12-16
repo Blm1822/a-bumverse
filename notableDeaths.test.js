@@ -40,8 +40,29 @@ test('imports a famous musician missing from the site, once', async () => {
       getAlbumDetail: async (id) => ({ id }),
     },
   };
-  const first = await N.importNotableDeaths([d('x', 50)], deps);
+  const today = new Date().toISOString().slice(0, 10); // must be recent: older deaths are skipped
+  const first = await N.importNotableDeaths([d('x', 50, today)], deps);
   assert.deepEqual(first, [{ mbid: 'x', name: 'Famous Singer', albums: 1 }]);
   assert.deepEqual(saved.albums, ['r1']);
-  assert.deepEqual(await N.importNotableDeaths([d('x', 50)], deps), [], 'never tried twice');
+  assert.deepEqual(await N.importNotableDeaths([d('x', 50, today)], deps), [], 'never imported twice');
+});
+
+test('a failed import is retried later, up to MAX_TRIES', async () => {
+  const t0 = Date.parse('2026-12-10T00:00:00Z');
+  assert.equal(N.shouldSkip(null, t0), false);
+  assert.equal(N.shouldSkip('2026-12-09T00:00:00.000Z', t0), true, 'imported');
+  assert.equal(N.shouldSkip('fail:1:2026-12-09T23:00:00.000Z', t0), true, 'too soon after a failure');
+  assert.equal(N.shouldSkip('fail:1:2026-12-09T20:00:00.000Z', t0), false, '4 hours later: try again');
+  assert.equal(N.shouldSkip(`fail:${N.MAX_TRIES}:2026-12-01T00:00:00.000Z`, t0), true, 'gave up');
+
+  const state = new Map();
+  const deps = {
+    exists: () => false,
+    tried: (m) => N.shouldSkip(state.get(m)),
+    markTried: (m) => state.set(m, 'done'),
+    markFailed: (m) => state.set(m, `fail:1:${new Date(0).toISOString()}`),
+    mb: { getArtistDetail: async () => { throw new Error('MusicBrainz 503'); } },
+  };
+  assert.deepEqual(await N.importNotableDeaths([d('y', 50, new Date().toISOString().slice(0, 10))], deps), []);
+  assert.match(state.get('y'), /^fail:1:/, 'recorded as a failure, not done');
 });
