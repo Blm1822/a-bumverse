@@ -17,7 +17,7 @@ const rows = [
 test('person short: one album per artist, albums first, oldest first', () => {
   const s = personShort(mutt, personCreditGroups(mutt, rows), 'https://albumverse.com');
   assert.equal(s.title, "Albums you didn't know Mutt Lange produced");
-  assert.equal(s.narration, "Mutt Lange produced Back in Black for AC/DC, Pyromania for Def Leppard, Waking Up the Neighbours for Bryan Adams and Come On Over for Shania Twain. That's 6 albums of credits. See them all on Albumverse.");
+  assert.equal(s.narration, "Mutt Lange produced Back in Black for AC/DC, Pyromania for Def Leppard, Waking Up the Neighbours for Bryan Adams and Come On Over for Shania Twain. That's 6 albums of credits. See them all on albumverse.com.");
   assert.equal(s.imageUrls.length, 4);
   assert.match(s.imageUrls[0], /release-group\/bib\/front-500$/);
   assert.equal(s.url, 'https://albumverse.com/artist/mutt?ref=yt');
@@ -37,7 +37,7 @@ test('album short: producers, musicians with instruments, writers', () => {
   const s = albumShort(album, summarizeCredits(album), 'https://albumverse.com', ['p1.jpg']);
   assert.equal(s.title, 'Who played on Rumours?');
   assert.equal(s.subtitle, 'Fleetwood Mac · 1977');
-  assert.equal(s.narration, 'Who played on Rumours by Fleetwood Mac? Produced by Ken Caillat and Richard Dashut. John McVie on bass, Mick Fleetwood on drums and Stevie Nicks on vocals. Written by Stevie Nicks. Every credit is on Albumverse.');
+  assert.equal(s.narration, 'Who played on Rumours by Fleetwood Mac? Produced by Ken Caillat and Richard Dashut. John McVie on bass, Mick Fleetwood on drums and Stevie Nicks on vocals. Written by Stevie Nicks. Every credit is on albumverse.com.');
   assert.deepEqual(s.imageUrls, ['c.jpg', 'p1.jpg']);
 });
 
@@ -46,7 +46,7 @@ test('album short skipped when credits are too thin', () => {
   assert.equal(albumShort(thin, summarizeCredits(thin), 'x'), null);
 });
 
-test('rotation: album and On This Day alternate, songwriter once a week', () => {
+test('rotation: On This Day 4 days a week, album credits 2, songwriter 1', () => {
   const firsts = [];
   for (let d = 0; d < 7; d++) {
     const r = rotation(new Date(Date.UTC(2026, 10, 18 + d)));
@@ -54,6 +54,6 @@ test('rotation: album and On This Day alternate, songwriter once a week', () => 
     firsts.push(r[0]);
   }
   assert.equal(firsts.filter((k) => k === 'person').length, 1);
-  assert.equal(firsts.filter((k) => k === 'album').length, 3);
-  assert.equal(firsts.filter((k) => k === 'on_this_day').length, 3);
+  assert.equal(firsts.filter((k) => k === 'album').length, 2);
+  assert.equal(firsts.filter((k) => k === 'on_this_day').length, 4);
 });
