@@ -50,7 +50,9 @@ test('imports a famous musician missing from the site, once', async () => {
 test('a failed import is retried later, up to MAX_TRIES', async () => {
   const t0 = Date.parse('2026-12-10T00:00:00Z');
   assert.equal(N.shouldSkip(null, t0), false);
-  assert.equal(N.shouldSkip('2026-12-09T00:00:00.000Z', t0), true, 'imported');
+  assert.equal(N.shouldSkip('done:2026-12-09T00:00:00.000Z', t0), true, 'imported');
+  assert.equal(N.shouldSkip('skip:not a person:2026-12-09T00:00:00.000Z', t0), true, 'a band');
+  assert.equal(N.shouldSkip('2026-12-04T21:44:35.239Z', t0), false, 'old marker (written before the attempt): try again');
   assert.equal(N.shouldSkip('fail:1:2026-12-09T23:00:00.000Z', t0), true, 'too soon after a failure');
   assert.equal(N.shouldSkip('fail:1:2026-12-09T20:00:00.000Z', t0), false, '4 hours later: try again');
   assert.equal(N.shouldSkip(`fail:${N.MAX_TRIES}:2026-12-01T00:00:00.000Z`, t0), true, 'gave up');

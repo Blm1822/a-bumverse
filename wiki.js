@@ -91,18 +91,47 @@ export function deathConfirmedBy(extract, diedDate) {
   if (!extract || !/^\d{4}$/.test(year) || !extract.includes(year)) return false;
   return /\bdied\b|\bwas an?\b|\d{4}\s*[–—-]\s*[^)]*\b\d{4}\b/.test(extract) && !/\b(is|are) an?\b[^.]*\b(singer|musician|rapper|songwriter|band|guitarist|drummer|composer|producer)/i.test(extract.split('. ')[0]);
 }
-export async function verifiedDeath(person) {
+// The page summary API (used for bios) drops the parentheses from the first
+// sentence, so "Kevin Godley (7 October 1945 – 6 December 2026) was an
+// English musician" comes back as "Kevin Godley was an English musician": no
+// year, and every tribute whose article didn't also say "died" was held
+// (Dec 2026: Godley, La Monte Young, Ralph Siegel...). The article's intro
+// from the regular API keeps them.
+export async function fetchIntro(title) {
+  const url = `${WIKI_API}?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&format=json&titles=${encodeURIComponent(title)}`;
+  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' } });
+  if (!res.ok) return null;
+  const pages = (await res.json())?.query?.pages || {};
+  const page = Object.values(pages)[0];
+  return page?.extract || null;
+}
+export const titleFromWikiUrl = (u) => {
+  const m = /\/wiki\/([^?#]+)/.exec(String(u || ''));
+  return m ? decodeURIComponent(m[1]).replace(/_/g, ' ') : null;
+};
+
+export async function verifiedDeath(person, deps = {}) {
+  const lookupBio = deps.getArtistBio || getArtistBio;
+  const lookupIntro = deps.fetchIntro || fetchIntro;
   const key = `${person.id || person.name}|${person.diedDate}`;
   const hit = deathChecks.get(key);
   if (hit && Date.now() - hit.at < 60 * 60 * 1000) return hit.value;
   let value = { ok: false, reason: 'no music Wikipedia article' };
   try {
-    const bio = await getArtistBio(person.name, person.disambiguation);
-    if (bio?.bio) value = deathConfirmedBy(bio.bio, person.diedDate)
-      ? { ok: true, bio: bio.bio, imageUrl: bio.imageUrl || null }
-      : { ok: false, reason: 'Wikipedia doesn’t report the death yet' };
+    const bio = await lookupBio(person.name, person.disambiguation);
+    if (bio?.bio) {
+      let confirmed = deathConfirmedBy(bio.bio, person.diedDate);
+      if (!confirmed) {
+        const title = titleFromWikiUrl(bio.wikiUrl) || person.name;
+        const intro = await lookupIntro(title).catch(() => null);
+        confirmed = !!intro && deathConfirmedBy(intro, person.diedDate);
+      }
+      value = confirmed
+        ? { ok: true, bio: bio.bio, imageUrl: bio.imageUrl || null }
+        : { ok: false, reason: 'Wikipedia doesn’t report the death yet' };
+    }
   } catch (err) { value = { ok: false, reason: err.message }; }
-  deathChecks.set(key, { at: Date.now(), value });
+  if (!deps.getArtistBio) deathChecks.set(key, { at: Date.now(), value });
   if (!value.ok) console.log(`Tribute held for ${person.name}: ${value.reason}`);
   return value;
 }

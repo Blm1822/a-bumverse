@@ -23,16 +23,19 @@ const EXCLUDED = new Set(['Compilation', 'Live', 'Remix', 'DJ-mix', 'Mixtape/Str
 const triedKey = (mbid) => `notable_death_import:${mbid}`;
 // A failed import is tried again (Dec 2026: deaths during the site's outage
 // were "tried" once, failed, and never retried): up to MAX_TRIES, at least
-// RETRY_AFTER_MS apart. Stored value: an ISO date (done), or "fail:<n>:<iso>".
+// RETRY_AFTER_MS apart. Stored value: "done:<iso>", "skip:<why>:<iso>", or
+// "fail:<n>:<iso>". A bare ISO date is the old marker, written *before* each
+// attempt, so it doesn't say whether the import worked: treat it as one failure.
 export const MAX_TRIES = 4;
 export const RETRY_AFTER_MS = 3 * 60 * 60 * 1000;
 export function shouldSkip(stored, now = Date.now()) {
   if (!stored) return false;
   const m = /^fail:(\d+):(.+)$/.exec(stored);
-  if (!m) return true; // imported (or the old one-attempt marker)
+  if (/^(done|skip):/.test(stored)) return true;
+  if (!m) return now - Date.parse(stored) < RETRY_AFTER_MS; // old marker
   return Number(m[1]) >= MAX_TRIES || now - Date.parse(m[2]) < RETRY_AFTER_MS;
 }
-const failCount = (stored) => Number(/^fail:(\d+):/.exec(stored || '')?.[1] || 0);
+const failCount = (stored) => (/^\d{4}-/.test(stored || '') ? 1 : Number(/^fail:(\d+):/.exec(stored || '')?.[1] || 0));
 
 // Which reported deaths to add: notable, recent, not already here, not tried before.
 export function pickNotableMissing(deaths, { exists, tried, now = Date.now() }) {
@@ -57,14 +60,14 @@ export function pickAlbums(releaseGroups) {
 export async function importNotableDeaths(deaths, deps = {}) {
   const exists = deps.exists || ((mbid) => !!getArtistLocal(mbid));
   const tried = deps.tried || ((mbid) => shouldSkip(getAppState(triedKey(mbid))));
-  const markTried = deps.markTried || ((mbid) => setAppState(triedKey(mbid), new Date().toISOString()));
+  const markTried = deps.markTried || ((mbid, why = 'done') => setAppState(triedKey(mbid), `${why}:${new Date().toISOString()}`));
   const markFailed = deps.markFailed || ((mbid) => setAppState(triedKey(mbid), `fail:${failCount(getAppState(triedKey(mbid))) + 1}:${new Date().toISOString()}`));
   const mb = deps.mb || { getArtistDetail, getArtistReleaseGroups, getAlbumDetail };
   const out = [];
   for (const d of pickNotableMissing(deaths, { exists, tried })) {
     try {
       const detail = await mb.getArtistDetail(d.mbid);
-      if (!detail?.name || detail.type === 'Group') { markTried(d.mbid); continue; }
+      if (!detail?.name || detail.type === 'Group') { markTried(d.mbid, 'skip:not a person'); continue; }
       (deps.upsertArtist || upsertArtist)({ mbid: d.mbid, name: detail.name, disambiguation: detail.disambiguation });
       (deps.setArtistLifespan || setArtistLifespan)(d.mbid, { type: detail.type, bornDate: detail.bornDate, diedDate: detail.endDate || d.diedDate });
       let added = 0;
