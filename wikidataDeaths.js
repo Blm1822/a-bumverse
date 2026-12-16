@@ -14,11 +14,11 @@
 // different host, a handful of requests a day), so it needs no coordination
 // with the import/backfill chain in server.js.
 
-import { setArtistDeathFromExternalSource, getArtistBioStatus, setArtistBio } from './db.js';
-import { getArtistBio, looksMusical } from './wiki.js';
+import { setArtistDeathFromExternalSource, getArtistBioStatus, setArtistBio, getArtistLocal, getAppState, hasPostedAboutItem } from './db.js';
+import { getArtistBio, looksMusical, verifiedDeath } from './wiki.js';
 import { checkAndPostDaily } from './socialPoster.js';
 import { checkAndPostShort } from './youtubeShort.js';
-import { importNotableDeaths } from './notableDeaths.js';
+import { importNotableDeaths, MIN_WIKI_LANGUAGES, MAX_AGE_DAYS } from './notableDeaths.js';
 
 const SPARQL_ENDPOINT = 'https://query.wikidata.org/sparql';
 const USER_AGENT = 'Albumverse/0.3.0 (music database project; contact: none)';
@@ -32,10 +32,11 @@ const CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
 function buildQuery() {
   const cutoff = new Date(Date.now() - LOOKBACK_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  return `SELECT ?mbid ?dod ?links WHERE {
+  return `SELECT ?mbid ?dod ?links ?name WHERE {
     ?person wdt:P434 ?mbid .
     ?person wdt:P570 ?dod .
     OPTIONAL { ?person wikibase:sitelinks ?links . }
+    OPTIONAL { ?person rdfs:label ?name . FILTER(LANG(?name) = "en") }
     FILTER(?dod >= "${cutoff}"^^xsd:dateTime)
   }`;
 }
@@ -47,11 +48,24 @@ export async function fetchRecentDeaths() {
   });
   if (!res.ok) throw new Error(`Wikidata SPARQL ${res.status}`);
   const data = await res.json();
-  return data.results.bindings.map((b) => ({
+  return oneDatePerPerson(data.results.bindings.map((b) => ({
     mbid: b.mbid.value,
     diedDate: b.dod.value.slice(0, 10),
     links: b.links ? Number(b.links.value) : 0,
-  }));
+    name: b.name?.value || null,
+  })));
+}
+
+// Wikidata sometimes holds two death dates for one person (e.g. the 29th and
+// the 30th, from different time zones or sources). Using both made the site
+// flip between them on every check. Keep one: the later date.
+export function oneDatePerPerson(deaths) {
+  const best = new Map();
+  for (const d of deaths) {
+    const cur = best.get(d.mbid);
+    if (!cur || d.diedDate > cur.diedDate) best.set(d.mbid, { ...d, links: Math.max(d.links, cur?.links || 0) });
+  }
+  return [...best.values()];
 }
 
 // Bio/image lookups are normally reactive - only triggered by a human
@@ -109,11 +123,37 @@ export async function checkForDeaths() {
       await checkAndPostDaily().catch((err) => console.error('immediate Bluesky post check failed:', err.message));
       await checkAndPostShort().catch((err) => console.error('immediate YouTube post check failed:', err.message));
     }
-    return { checked: deaths.length, imported, newlyMarked };
+    return { checked: deaths.length, imported, newlyMarked, recentFamous: await recentFamousReport(deaths) };
   } catch (err) {
     console.error('Wikidata death check failed:', err.message);
     return { error: err.message };
   }
+}
+
+// For /admin/check-deaths-now: every well-known musician who died in the last
+// MAX_AGE_DAYS, and where each one stands, so a missed tribute shows why.
+async function recentFamousReport(deaths, now = Date.now()) {
+  const cutoff = new Date(now - MAX_AGE_DAYS * 864e5).toISOString().slice(0, 10);
+  const out = [];
+  for (const d of deaths.filter((x) => x.links >= MIN_WIKI_LANGUAGES && x.diedDate >= cutoff).sort((a, b) => b.diedDate.localeCompare(a.diedDate))) {
+    const local = getArtistLocal(d.mbid);
+    const row = { name: d.name || local?.name || d.mbid, mbid: d.mbid, died: d.diedDate, wikipediaLanguages: d.links };
+    if (!local) {
+      row.status = 'not on Albumverse';
+      row.importAttempt = getAppState(`notable_death_import:${d.mbid}`) || 'never tried';
+    } else if (hasPostedAboutItem('in_memoriam_yt', d.mbid)) {
+      row.status = 'tribute posted';
+    } else {
+      row.status = local.diedDate ? 'marked dead on site, no tribute yet' : 'on site but not marked dead';
+      row.type = local.type || null;
+      if (local.diedDate) {
+        const v = await verifiedDeath({ id: d.mbid, name: local.name, disambiguation: local.disambiguation, diedDate: local.diedDate }).catch((e) => ({ ok: false, reason: e.message }));
+        row.wikipediaCheck = v.ok ? 'confirmed' : v.reason;
+      }
+    }
+    out.push(row);
+  }
+  return out;
 }
 
 export function startWikidataDeathCheck() {
