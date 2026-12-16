@@ -146,3 +146,16 @@ test('a visitor whose every view that day came from an Albumverse page is a craw
   assert.equal(bots('person-1').b, 0);
   assert.equal(bots('person-2').b, 0);
 });
+
+test('Dec 2026 scraper: old Android Chrome (105-133) is a bot; current Android Chrome and MarkdownWorker', async () => {
+  const cur = db.oldBrowserCutoffs().Chrome + 15; // roughly today's Chrome
+  const android = v => `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${v}.0.0.0 Mobile Safari/537.36`;
+  assert.equal(db.isOldAndroidChrome(android(132)), true);
+  assert.equal(db.isOldAndroidChrome(android(105)), true);
+  assert.equal(db.isOldAndroidChrome(android(cur)), false);
+  assert.equal(db.isOldAndroidChrome(android(cur - 10)), false, 'a few months behind is normal on phones');
+  assert.equal(db.isOldAndroidChrome('Mozilla/5.0 (Android 14; Mobile; rv:130.0) Gecko/130.0 Firefox/130.0'), false);
+  assert.equal(db.isBotTraffic(android(132), 'https://www.google.com/'), true);
+  assert.equal(db.isBotTraffic(android(cur), 'https://www.google.com/'), false);
+  assert.equal(db.isBotTraffic('MarkdownWorker/1.0'), true);
+});

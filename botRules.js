@@ -7,7 +7,7 @@
 // analytics/popularity signals, not any access control. No user-agent at
 // all is unusual for a real browser (default curl/wget/most scripts either
 // send none or an obviously non-browser one), so treat that as bot too.
-export const BOT_UA_RE = /bot|crawl|spider|slurp|facebookexternalhit|whatsapp|telegrambot|discordbot|headless|python-requests|scrapy|ahrefs|semrush|mj12bot|dotbot|petalbot|bytespider|ia_archiver|curl\/|wget\/|go-http-client|node-fetch|axios\//i;
+export const BOT_UA_RE = /bot|crawl|spider|slurp|facebookexternalhit|whatsapp|telegrambot|discordbot|headless|python-requests|scrapy|ahrefs|semrush|mj12bot|dotbot|petalbot|bytespider|ia_archiver|markdownworker|curl\/|wget\/|go-http-client|node-fetch|axios\//i;
 
 // Vulnerability/plugin scanners routinely spoof an ordinary browser user-agent
 // to slip past UA-based filtering, but they give themselves away through the
@@ -42,6 +42,23 @@ export function isStaleIPhone(ua) {
   return maj < 15 || (maj <= 17 && min < 7);
 }
 
+// Android Chrome updates itself from the Play Store too. Dec 14-15 2026: a
+// scraper using Android Chrome 105-133 (current was ~156), arriving with a
+// google.com referrer so it counted as search traffic, read 100-470 different
+// pages per browser ID across many addresses. Phones get a wider margin than
+// desktops (~20 versions, about 1.5 years) because some do lag behind.
+export function isOldAndroidChrome(ua, now = Date.now()) {
+  if (!ua || !/Android/.test(ua) || /Firefox/.test(ua)) return false;
+  const m = ua.match(/Chrome\/(\d+)\./);
+  return !!m && Number(m[1]) < oldBrowserCutoffs(now).Chrome + 15 - 20;
+}
+
+// Any browser ID that is very likely copied: old desktop browsers, stale
+// iPhones, old Android Chrome.
+export function isOldBrowser(ua, now = Date.now()) {
+  return isOldDesktopBrowser(ua, now) || isOldAndroidChrome(ua, now);
+}
+
 export function isOldDesktopBrowser(ua, now = Date.now()) {
   if (isStaleIPhone(ua)) return true;
   if (!ua || /Mobile|Android|iPhone|iPad/i.test(ua)) return false;
@@ -72,7 +89,7 @@ export const TEMPLATE_QUERY_RE = /\{search_term_string\}/i;
 
 export function isBotRequest(ua, referrer, query = null) {
   return !ua || BOT_UA_RE.test(ua) || (!!referrer && (BOT_REFERRER_RE.test(referrer) || FAKE_SELF_REFERRER_RE.test(referrer)))
-    || isOldDesktopBrowser(ua) || (!!query && TEMPLATE_QUERY_RE.test(String(query)));
+    || isOldBrowser(ua) || (!!query && TEMPLATE_QUERY_RE.test(String(query)));
 }
 
 // One visitor (address + browser ID) opening this many different pages in a
@@ -101,6 +118,14 @@ export function findBotRowIds(db, since, { only } = {}) {
   const ids = new Set();
   const add = (rows) => { for (const r of rows) ids.add(r.id); };
   const q = (sql, ...a) => db.prepare(sql).all(...a);
+  // One-time look further back with only the per-view rules (old browser IDs):
+  // the visitor-count rules above assume a 2-day window.
+  if (only === 'oldbrowser') {
+    for (const r of q('SELECT id, user_agent, created_at FROM page_views WHERE created_at >= ? AND is_bot = 0', since)) {
+      if (isOldBrowser(r.user_agent, Date.parse(`${r.created_at}Z`) || Date.now())) ids.add(r.id);
+    }
+    return ids;
+  }
   if (only !== 'internal') {
     // Visitors who opened too many different pages, too many pages, or one page too often.
     add(q(`SELECT p.id FROM page_views p JOIN (
@@ -126,7 +151,7 @@ export function findBotRowIds(db, since, { only } = {}) {
     // Old browser IDs, forged referrers and template searches, judged by each view's date.
     for (const r of q('SELECT id, user_agent, referrer, query, created_at FROM page_views WHERE created_at >= ? AND is_bot = 0', since)) {
       const at = Date.parse(`${r.created_at}Z`) || Date.now();
-      if (isOldDesktopBrowser(r.user_agent, at) || (r.referrer && FAKE_SELF_REFERRER_RE.test(r.referrer)) || (r.query && TEMPLATE_QUERY_RE.test(r.query))) ids.add(r.id);
+      if (isOldBrowser(r.user_agent, at) || (r.referrer && FAKE_SELF_REFERRER_RE.test(r.referrer)) || (r.query && TEMPLATE_QUERY_RE.test(r.query))) ids.add(r.id);
     }
   }
   // Visitors whose every view that day came from an Albumverse page.

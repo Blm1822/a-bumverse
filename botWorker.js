@@ -12,11 +12,11 @@ const dir = process.env.DATA_DIR || path.join(path.dirname(fileURLToPath(import.
 const db = new DatabaseSync(path.join(dir, 'imudb.sqlite'), { readOnly: true });
 db.exec('PRAGMA busy_timeout = 5000;');
 
-parentPort.on('message', ({ since }) => {
+parentPort.on('message', ({ since, only, backfill = false }) => {
   const t0 = Date.now();
   try {
-    parentPort.postMessage({ ids: [...findBotRowIds(db, since)], ms: Date.now() - t0 });
+    parentPort.postMessage({ ids: [...findBotRowIds(db, since, { only })], ms: Date.now() - t0, backfill });
   } catch (err) {
-    parentPort.postMessage({ error: err.message, ms: Date.now() - t0 });
+    parentPort.postMessage({ error: err.message, ms: Date.now() - t0, backfill });
   }
 });

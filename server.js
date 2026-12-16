@@ -1327,6 +1327,10 @@ app.get('/genre', (req, res) => {
 app.get('/search', (req, res) => {
   const q = (req.query.q || '').trim();
   logView(req, q || null);
+  // Search-result pages shouldn't be in Google: they were the top landing page
+  // from search (Dec 2026) and Google treats them as thin content. "follow"
+  // keeps Google following their links to the album and artist pages.
+  if (q) res.set('X-Robots-Tag', 'noindex, follow');
   if (!q) return res.sendFile(indexHtmlPath);
   const [top] = searchLocal(q, 1);
   res.send(renderIndexWithMeta(req, {
@@ -1343,9 +1347,14 @@ const SITEMAP_CHUNK = 40000;
 // read-only) and marked here 500 at a time, letting page requests in between.
 let botWorker = null;
 let botRecheckRunning = false;
+// The old-Android-Chrome rule (Dec 15 2026) also runs once over the last 30
+// days, so the 60-day test numbers lose the scraper traffic already counted.
+const OLD_BROWSER_BACKFILL_KEY = 'bot_old_browser_backfill_v1';
+let botBackfillPending = false;
 function runBotRecheck() {
   if (botRecheckRunning) return;
   botRecheckRunning = true;
+  botBackfillPending = getAppState(OLD_BROWSER_BACKFILL_KEY) !== 'done';
   if (!botWorker) {
     botWorker = new Worker(new URL('./botWorker.js', import.meta.url));
     botWorker.unref();
@@ -1358,7 +1367,8 @@ function runBotRecheck() {
         try { n += timed('bot marking', () => markBotBatch(ids.slice(i, i + 500))); } catch (err) { console.error('bot marking failed', err.message); }
         if (i + 500 < ids.length) return setImmediate(step, i + 500);
         try { markTemplateSearchEvents(botRecheckSince()); } catch {}
-        if (n) console.log(`bot filter: reclassified ${n} page views as bot traffic`);
+        if (n) console.log(`bot filter: reclassified ${n} page views as bot traffic${m.backfill ? ' (30-day old-browser pass)' : ''}`);
+        if (m.backfill) setAppState(OLD_BROWSER_BACKFILL_KEY, 'done');
         botRecheckRunning = false;
       };
       step(0);
@@ -1366,7 +1376,10 @@ function runBotRecheck() {
     botWorker.on('error', (err) => { console.error('bot re-check thread crashed:', err.message); botWorker = null; botRecheckRunning = false; });
     botWorker.on('exit', () => { botWorker = null; botRecheckRunning = false; });
   }
-  botWorker.postMessage({ since: botRecheckSince() });
+  if (botBackfillPending) {
+    const since = new Date(Date.now() - 30 * 864e5).toISOString().replace('T', ' ').slice(0, 19);
+    botWorker.postMessage({ since, only: 'oldbrowser', backfill: true });
+  } else botWorker.postMessage({ since: botRecheckSince() });
 }
 
 // Built at most every 6 hours, on a separate thread (sitemapWorker.js): the
