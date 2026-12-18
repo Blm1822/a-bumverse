@@ -159,3 +159,19 @@ test('Dec 2026 scraper: old Android Chrome (105-133) is a bot; current Android C
   assert.equal(db.isBotTraffic(android(cur), 'https://www.google.com/'), false);
   assert.equal(db.isBotTraffic('MarkdownWorker/1.0'), true);
 });
+
+test('Dec 18 2026: ancient browser IDs, sitemap and spam referrers are bots; modern browsers are not', async () => {
+  const ppc = 'Mozilla/5.0 (Macintosh; U; PPC Mac OS X; de-de) AppleWebKit/125.4 (KHTML, like Gecko) Safari/125.9';
+  const xp = 'Mozilla/5.0 (Windows; U; Windows NT 5.1; en-US) AppleWebKit/528.8 (KHTML, like Gecko)';
+  const modernMac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36';
+  const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1';
+  assert.equal(db.isAncientBrowser(ppc), true);
+  assert.equal(db.isAncientBrowser(xp), true);
+  assert.equal(db.isAncientBrowser(modernMac), false);
+  assert.equal(db.isAncientBrowser(iphone), false);
+  assert.equal(db.isBotTraffic(ppc, 'https://www.google.com/'), true);
+  assert.equal(db.isBotTraffic(modernMac, 'https://albumverse.com/sitemaps/2.xml'), true);
+  assert.equal(db.isBotTraffic(modernMac, 'https://www.aocr.org/'), true);
+  assert.equal(db.isBotTraffic(modernMac, 'https://www.google.com/'), false);
+  assert.equal(db.isBotTraffic(modernMac, 'https://albumverse.com/artist/abc'), false, 'real internal clicks still count');
+});
