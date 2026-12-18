@@ -15,6 +15,21 @@ export const BOT_UA_RE = /bot|crawl|spider|slurp|facebookexternalhit|whatsapp|te
 // kind, so a referrer naming one of those could never come from a real click
 // within the site; it's the scanner's own request trail leaking through.
 export const BOT_REFERRER_RE = /wp-(admin|content|login|json|includes|sitemap)|xmlrpc\.php|phpmyadmin|\.env$|wordpress/i;
+// Dec 2026: crawlers that read our sitemap files and then open the pages pass
+// the sitemap as the referrer (no person clicks a link inside an XML file), and
+// a radiology association's site sent "138 visitors" to a music database.
+export const SPAM_REFERRER_RE = /^https?:\/\/(www\.)?albumverse\.com\/sitemap|\.xml(\?|$)|^https?:\/\/(www\.)?aocr\.org\//i;
+
+// Browser IDs from before ~2011 that no real visitor sends today: PowerPC Macs,
+// the old "; U;" security marker, WebKit before 534, Windows XP (NT 5.x).
+// Dec 15-18 2026: thousands of views a day from rotating IDs like
+// "Macintosh; U; PPC Mac OS X; de-de) AppleWebKit/125.4 ... Safari/125.9".
+export function isAncientBrowser(ua) {
+  if (!ua) return false;
+  if (/\bPPC\b|PowerPC|; U;|Windows NT 5\./.test(ua)) return true;
+  const wk = ua.match(/AppleWebKit\/(\d+)/);
+  return !!wk && Number(wk[1]) < 534;
+}
 
 // Desktop browsers update themselves; a desktop Chrome, Edge or Firefox about
 // a year out of date, or a desktop Safari older than 17.6, is almost always a
@@ -56,7 +71,7 @@ export function isOldAndroidChrome(ua, now = Date.now()) {
 // Any browser ID that is very likely copied: old desktop browsers, stale
 // iPhones, old Android Chrome.
 export function isOldBrowser(ua, now = Date.now()) {
-  return isOldDesktopBrowser(ua, now) || isOldAndroidChrome(ua, now);
+  return isAncientBrowser(ua) || isOldDesktopBrowser(ua, now) || isOldAndroidChrome(ua, now);
 }
 
 export function isOldDesktopBrowser(ua, now = Date.now()) {
@@ -88,7 +103,7 @@ export const FAKE_SELF_REFERRER_RE = /^http:\/\/(www\.)?albumverse\.com(\/|$)|^h
 export const TEMPLATE_QUERY_RE = /\{search_term_string\}/i;
 
 export function isBotRequest(ua, referrer, query = null) {
-  return !ua || BOT_UA_RE.test(ua) || (!!referrer && (BOT_REFERRER_RE.test(referrer) || FAKE_SELF_REFERRER_RE.test(referrer)))
+  return !ua || BOT_UA_RE.test(ua) || (!!referrer && (BOT_REFERRER_RE.test(referrer) || FAKE_SELF_REFERRER_RE.test(referrer) || SPAM_REFERRER_RE.test(referrer)))
     || isOldBrowser(ua) || (!!query && TEMPLATE_QUERY_RE.test(String(query)));
 }
 
@@ -114,6 +129,22 @@ const INTERNAL_REF_SQL = "(referrer LIKE 'https://albumverse.com%' OR referrer L
 
 // The ids of stored page views since `since` that the rules say are bots.
 // Read-only, so it can run on a background thread with its own connection.
+// One exact browser ID reading more than HEAVY_UA_PAGES different pages in a
+// day, across any number of addresses. Dec 2026: "Windows ... Chrome/146"
+// read 329 different pages in 2 days from rotating addresses, about 10 pages
+// each, so the per-visitor limits never fired. Real readers share browser IDs
+// too, but at Albumverse's size no real ID comes near this; raise it if real
+// traffic ever grows into the thousands a day.
+export const HEAVY_UA_PAGES = 150;
+function addHeavyUserAgents(ids, q, since) {
+  const heavy = q(`SELECT user_agent, substr(created_at, 1, 10) AS day FROM page_views
+    WHERE created_at >= ? AND is_bot = 0 AND user_agent IS NOT NULL
+    GROUP BY user_agent, day HAVING COUNT(DISTINCT path) > ?`, since, HEAVY_UA_PAGES);
+  for (const h of heavy) {
+    for (const r of q(`SELECT id FROM page_views WHERE is_bot = 0 AND user_agent = ? AND substr(created_at, 1, 10) = ?`, h.user_agent, h.day)) ids.add(r.id);
+  }
+}
+
 export function findBotRowIds(db, since, { only } = {}) {
   const ids = new Set();
   const add = (rows) => { for (const r of rows) ids.add(r.id); };
@@ -121,9 +152,10 @@ export function findBotRowIds(db, since, { only } = {}) {
   // One-time look further back with only the per-view rules (old browser IDs):
   // the visitor-count rules above assume a 2-day window.
   if (only === 'oldbrowser') {
-    for (const r of q('SELECT id, user_agent, created_at FROM page_views WHERE created_at >= ? AND is_bot = 0', since)) {
-      if (isOldBrowser(r.user_agent, Date.parse(`${r.created_at}Z`) || Date.now())) ids.add(r.id);
+    for (const r of q('SELECT id, user_agent, referrer, created_at FROM page_views WHERE created_at >= ? AND is_bot = 0', since)) {
+      if (isOldBrowser(r.user_agent, Date.parse(`${r.created_at}Z`) || Date.now()) || (r.referrer && SPAM_REFERRER_RE.test(r.referrer))) ids.add(r.id);
     }
+    addHeavyUserAgents(ids, q, since);
     return ids;
   }
   if (only !== 'internal') {
@@ -151,8 +183,9 @@ export function findBotRowIds(db, since, { only } = {}) {
     // Old browser IDs, forged referrers and template searches, judged by each view's date.
     for (const r of q('SELECT id, user_agent, referrer, query, created_at FROM page_views WHERE created_at >= ? AND is_bot = 0', since)) {
       const at = Date.parse(`${r.created_at}Z`) || Date.now();
-      if (isOldBrowser(r.user_agent, at) || (r.referrer && FAKE_SELF_REFERRER_RE.test(r.referrer)) || (r.query && TEMPLATE_QUERY_RE.test(r.query))) ids.add(r.id);
+      if (isOldBrowser(r.user_agent, at) || (r.referrer && (FAKE_SELF_REFERRER_RE.test(r.referrer) || SPAM_REFERRER_RE.test(r.referrer))) || (r.query && TEMPLATE_QUERY_RE.test(r.query))) ids.add(r.id);
     }
+    addHeavyUserAgents(ids, q, since);
   }
   // Visitors whose every view that day came from an Albumverse page.
   add(q(`SELECT p.id FROM page_views p JOIN (
