@@ -11,6 +11,7 @@
 // shape as every other optional integration in this app.
 
 import { verifiedDeath } from './wiki.js';
+import { nextTribute } from './tributePicks.js';
 import { inMemoriam, onThisDayAlbumsForSocial, trendingAlbumsForSocial, hasPostedToday, hasPostedAboutItem, recordSocialPost } from './db.js';
 import { postToBluesky, truncateForBluesky } from './bluesky.js';
 
@@ -29,11 +30,9 @@ function spotifySearchUrl(query) {
 }
 
 async function inMemoriamPost() {
-  let artist = null;
-  for (const a of inMemoriam(6).filter((x) => !hasPostedAboutItem('in_memoriam', x.id))) {
-    if ((await verifiedDeath(a)).ok) { artist = a; break; }
-  }
-  if (!artist) return null;
+  const pick = await nextTribute((id) => hasPostedAboutItem('in_memoriam', id));
+  if (!pick) return null;
+  const { artist } = pick;
   const year = artist.diedDate ? artist.diedDate.slice(0, 4) : '';
   const url = `${SITE_URL}/artist/${artist.id}`;
   const listenUrl = spotifySearchUrl(artist.name);
