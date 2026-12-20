@@ -14,7 +14,7 @@
 // different host, a handful of requests a day), so it needs no coordination
 // with the import/backfill chain in server.js.
 
-import { setArtistDeathFromExternalSource, getArtistBioStatus, setArtistBio, getArtistLocal, getAppState, hasPostedAboutItem } from './db.js';
+import { setArtistDeathFromExternalSource, getArtistBioStatus, setArtistBio, getArtistLocal, getAppState, setAppState, hasPostedAboutItem } from './db.js';
 import { getArtistBio, looksMusical, verifiedDeath } from './wiki.js';
 import { checkAndPostDaily } from './socialPoster.js';
 import { checkAndPostShort } from './youtubeShort.js';
@@ -99,6 +99,8 @@ async function fillMissingBio(mbid) {
 export async function checkForDeaths() {
   try {
     const deaths = await fetchRecentDeaths();
+    // How well-known each person is, for ordering tributes (tributePicks.js).
+    setAppState('death_wikipedia_languages', JSON.stringify(Object.fromEntries(deaths.filter((d) => d.links).map((d) => [d.mbid, d.links]))));
     // Well-known musicians who aren't on Albumverse yet get added first, so
     // the loop below marks them and they get a page and a tribute too.
     const imported = await importNotableDeaths(deaths).catch((err) => {

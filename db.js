@@ -1119,6 +1119,24 @@ export function inMemoriam(limit = 12, offset = 0) {
     .all(limit, offset);
 }
 
+// Deaths in the last `days` days, newest first: tribute candidates. (The
+// tribute pickers used to look at only the 6 newest deaths on the site; with
+// dozens of session musicians marked each week, famous ones fell off that
+// list before their tribute ran - Dec 2026: Cornelia Froboess, Kevin Godley.)
+export function recentDeaths(days = 14, limit = 80) {
+  const cutoff = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
+  return db
+    .prepare(
+      `SELECT a.mbid as id, a.name, a.disambiguation, a.died_date as diedDate, a.born_date as bornDate,
+       ${ARTIST_IMAGE_SQL} as imageUrl
+       FROM artists a
+       WHERE a.type = 'Person' AND a.died_date IS NOT NULL AND a.died_date >= ?
+       ORDER BY a.died_date DESC
+       LIMIT ?`
+    )
+    .all(cutoff, limit);
+}
+
 export function countInMemoriam() {
   return db.prepare("SELECT COUNT(*) as n FROM artists WHERE type = 'Person' AND died_date IS NOT NULL").get().n;
 }

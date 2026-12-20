@@ -17,6 +17,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { nextTribute } from './tributePicks.js';
 import { inMemoriam, onThisDayAlbumsForSocial, trendingAlbumsForSocial, hasPostedToday, hasPostedAboutItem, recordSocialPost, artistAlbumCoversForRetrospective, peopleForShort, albumsForCreditsShort, artistImages, getArtistLocal, getAlbumLocal, getPersonCredits, albumViewCounts } from './db.js';
 import { personCreditGroups, summarizeCredits } from './credits.js';
 import { rankAlbums } from './weeklyEpisode.js';
@@ -55,13 +56,10 @@ export function yearsAgoHook(year, now = new Date()) {
 }
 
 async function inMemoriamScript() {
-  // Newest unposted death that Wikipedia confirms (see verifiedDeath in wiki.js).
-  let artist = null, check = null;
-  for (const a of inMemoriam(6).filter((x) => !hasPostedAboutItem('in_memoriam_yt', x.id))) {
-    check = await verifiedDeath(a);
-    if (check.ok) { artist = a; break; }
-  }
-  if (!artist) return null;
+  // Best-known unposted death of the last 14 days that Wikipedia confirms (tributePicks.js).
+  const pick = await nextTribute((id) => hasPostedAboutItem('in_memoriam_yt', id));
+  if (!pick) return null;
+  const { artist, check } = pick;
   const year = artist.diedDate ? artist.diedDate.slice(0, 4) : '';
   // Their own photo first (if we have one), then a career-spanning run of
   // album covers - a retrospective feel rather than one static image.
