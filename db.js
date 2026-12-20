@@ -1012,7 +1012,7 @@ export function onThisDayAlbumsForSocial(limit = 60) {
       `SELECT mbid as id, title, type, release_date as date, artist_credit as artist, cover_art_url as coverArtUrl
        FROM albums
        WHERE length(release_date) = 10 AND strftime('%m-%d', release_date) = strftime('%m-%d', 'now')
-         AND ${excludeClassicalSql()}
+         AND ${excludeClassicalSql()} AND ${excludeLiveTapesSql()}
        ORDER BY release_date ASC
        LIMIT ?`
     )
@@ -1406,7 +1406,7 @@ export function albumsForCreditsShort(limit = 10, { unposted = true } = {}) {
   return db.prepare(
     `WITH views AS (
        SELECT substr(path, 8) AS mbid, COUNT(*) AS n FROM page_views
-       WHERE path LIKE '/album/%' AND created_at >= datetime('now', '-60 days') GROUP BY path
+       WHERE path LIKE '/album/%' AND is_bot = 0 AND created_at >= datetime('now', '-60 days') GROUP BY path
      ), people AS (
        SELECT t.album_mbid AS mbid, COUNT(DISTINCT tc.name) AS n FROM track_credits tc
        JOIN tracks t ON t.id = tc.track_id GROUP BY t.album_mbid
@@ -1415,6 +1415,7 @@ export function albumsForCreditsShort(limit = 10, { unposted = true } = {}) {
      JOIN people p ON p.mbid = al.mbid
      LEFT JOIN views v ON v.mbid = al.mbid
      WHERE al.cover_art_url IS NOT NULL AND p.n >= 4
+       AND ${excludeClassicalSql('al.')}
        AND EXISTS (SELECT 1 FROM album_credits ac WHERE ac.album_mbid = al.mbid AND ac.role LIKE '%produc%')
        AND (? = 0 OR NOT EXISTS (SELECT 1 FROM social_posts sp WHERE sp.content_type = 'album_credits_yt' AND sp.item_id = al.mbid))
      ORDER BY views DESC, p.n DESC
@@ -1850,8 +1851,35 @@ function ratingCols(prefix = '') {
 // day" date matches and raw view counts toward them despite that being a
 // catalog-size artifact, not real listener interest - not what a social post
 // aiming for a broadly recognizable pick wants.
+//
+// Dec 2026: most classical albums carry no genre tag, so Bach, Heifetz and
+// Brandenburg Shorts kept going out (about 100-150 views vs 700-1,600 for
+// popular music). Also caught now by the composer/performer named in the
+// album's artist credit, or a classical work in its title.
+const CLASSICAL_NAMES = [
+  'Johann Sebastian Bach', 'Wolfgang Amadeus Mozart', 'Ludwig van Beethoven', 'Johannes Brahms', 'Franz Schubert',
+  'Joseph Haydn', 'Georg Friedrich Händel', 'George Frideric Handel', 'Antonio Vivaldi', 'Tchaikovsky', 'Tschaikowsky',
+  'Frédéric Chopin', 'Gustav Mahler', 'Claude Debussy', 'Maurice Ravel', 'Franz Liszt', 'Robert Schumann',
+  'Felix Mendelssohn', 'Dvořák', 'Giuseppe Verdi', 'Richard Wagner', 'Giacomo Puccini', 'Igor Stravinsky',
+  'Rachmaninoff', 'Rachmaninov', 'Prokofiev', 'Shostakovich', 'Jean Sibelius', 'Edward Elgar', 'Telemann',
+  'Monteverdi', 'Henry Purcell', 'Arcangelo Corelli', 'Richard Strauss', 'Johann Strauss', 'Bartók', 'Edvard Grieg',
+  'Rossini', 'Anton Bruckner', 'Jascha Heifetz', 'David Oistrakh', 'Herbert von Karajan', 'Glenn Gould',
+  'Philharmoni', 'Symphony Orchestra', 'Chamber Orchestra', 'String Quartet', 'Academy of Ancient Music',
+];
+const CLASSICAL_TITLE_WORDS = ['BWV', 'Symphon', 'Sinfoni', 'Konzert', 'Concerto', 'Sonata', 'Sonate', 'Requiem',
+  'Kantate', 'Cantata', 'Fuge', 'Fugue', 'Op. ', 'Partita', 'Nocturne', 'Préludes', 'Mass in '];
+const sqlStr = (x) => `'${String(x).replace(/'/g, "''")}'`;
 function excludeClassicalSql(prefix = '') {
-  return `NOT EXISTS (SELECT 1 FROM album_genres ag WHERE ag.album_mbid = ${prefix}mbid AND ag.genre LIKE '%classical%')`;
+  const credit = CLASSICAL_NAMES.map((n) => `COALESCE(${prefix}artist_credit, '') LIKE ${sqlStr(`%${n}%`)}`).join(' OR ');
+  const title = CLASSICAL_TITLE_WORDS.map((w) => `${prefix}title LIKE ${sqlStr(`%${w}%`)}`).join(' OR ');
+  return `(NOT EXISTS (SELECT 1 FROM album_genres ag WHERE ag.album_mbid = ${prefix}mbid AND ag.genre LIKE '%classical%')
+    AND NOT (${credit}) AND NOT (${title}))`;
+}
+
+// Live tapes and bootlegs ("Definitely Maybe Tour - 1994-12-18 - Manchester
+// Academy") aren't releases anyone remembers on their anniversary.
+function excludeLiveTapesSql(prefix = '') {
+  return `NOT (${['%19__-__-__%', '%20__-__-__%', '%Bootleg%', '%Live at %', '%Live in %', '% Tour %', '% Tour'].map((p) => `${prefix}title LIKE ${sqlStr(p)}`).join(' OR ')})`;
 }
 
 export function featuredArtist() {
