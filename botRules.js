@@ -145,6 +145,29 @@ function addHeavyUserAgents(ids, q, since) {
   }
 }
 
+// The "same page all day" shape (Dec 22 2026): Mac "Edg/148" visitors opening
+// one to four pages 22-31 times in a day, all direct. People move around the
+// site; they don't reload one page every few minutes. Per visitor and day,
+// leaving /search out (a real person can run many searches):
+//  - one page opened more than REPEAT_SAME_PAGE times, or
+//  - REPEAT_MIN_VIEWS+ views averaging REPEAT_VIEWS_PER_PAGE+ views per page.
+export const REPEAT_SAME_PAGE = 12;
+export const REPEAT_MIN_VIEWS = 20;
+export const REPEAT_VIEWS_PER_PAGE = 5;
+function addRepeatVisitors(ids, q, since) {
+  const rows = q(`SELECT p.id FROM page_views p JOIN (
+      SELECT visitor, day FROM (
+        SELECT visitor, date(created_at) AS day, path, COUNT(*) AS n FROM page_views
+        WHERE created_at >= ? AND is_bot = 0 AND visitor IS NOT NULL AND path != '/search'
+        GROUP BY visitor, day, path
+      ) GROUP BY visitor, day
+      HAVING MAX(n) > ? OR (SUM(n) >= ? AND SUM(n) >= ? * COUNT(*))
+    ) v ON p.visitor = v.visitor AND date(p.created_at) = v.day
+    WHERE p.created_at >= ? AND p.is_bot = 0`,
+    since, REPEAT_SAME_PAGE, REPEAT_MIN_VIEWS, REPEAT_VIEWS_PER_PAGE, since);
+  for (const r of rows) ids.add(r.id);
+}
+
 export function findBotRowIds(db, since, { only } = {}) {
   const ids = new Set();
   const add = (rows) => { for (const r of rows) ids.add(r.id); };
@@ -156,6 +179,7 @@ export function findBotRowIds(db, since, { only } = {}) {
       if (isOldBrowser(r.user_agent, Date.parse(`${r.created_at}Z`) || Date.now()) || (r.referrer && SPAM_REFERRER_RE.test(r.referrer))) ids.add(r.id);
     }
     addHeavyUserAgents(ids, q, since);
+    addRepeatVisitors(ids, q, since);
     return ids;
   }
   if (only !== 'internal') {
@@ -186,6 +210,7 @@ export function findBotRowIds(db, since, { only } = {}) {
       if (isOldBrowser(r.user_agent, at) || (r.referrer && (FAKE_SELF_REFERRER_RE.test(r.referrer) || SPAM_REFERRER_RE.test(r.referrer))) || (r.query && TEMPLATE_QUERY_RE.test(r.query))) ids.add(r.id);
     }
     addHeavyUserAgents(ids, q, since);
+    addRepeatVisitors(ids, q, since);
   }
   // Visitors whose every view that day came from an Albumverse page.
   add(q(`SELECT p.id FROM page_views p JOIN (

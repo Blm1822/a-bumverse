@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { findBotRowIds } from './botRules.js';
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'av-bots-'));
 const db = await import('./db.js');
@@ -174,4 +176,47 @@ test('Dec 18 2026: ancient browser IDs, sitemap and spam referrers are bots; mod
   assert.equal(db.isBotTraffic(modernMac, 'https://www.aocr.org/'), true);
   assert.equal(db.isBotTraffic(modernMac, 'https://www.google.com/'), false);
   assert.equal(db.isBotTraffic(modernMac, 'https://albumverse.com/artist/abc'), false, 'real internal clicks still count');
+});
+
+// --- Same-page-all-day visitors (Dec 22 2026) ---
+
+
+
+const REPEAT_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/400.0.0.0 Safari/537.36';
+function fresh() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE page_views (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT, query TEXT, referrer TEXT,
+    user_agent TEXT, visitor TEXT, is_bot INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
+  const ins = db.prepare('INSERT INTO page_views (path, user_agent, visitor, referrer, created_at) VALUES (?, ?, ?, ?, ?)');
+  return { db, view: (visitor, p, n, ref = null) => { for (let i = 0; i < n; i++) ins.run(p, REPEAT_UA, visitor, ref, '2026-12-22 12:00:00'); } };
+}
+const SINCE = '2026-12-21 00:00:00';
+const flagged = (db, visitor) => {
+  const ids = findBotRowIds(db, SINCE);
+  return db.prepare('SELECT id FROM page_views WHERE visitor = ?').all(visitor).every((r) => ids.has(r.id));
+};
+
+test('one page opened all day is a bot', () => {
+  const { db, view } = fresh();
+  view('a', '/artist/x', 13);
+  assert.equal(flagged(db, 'a'), true);
+});
+
+test('lots of views over a handful of pages is a bot', () => {
+  const { db, view } = fresh();
+  for (const p of ['/album/1', '/album/2', '/album/3', '/album/4']) view('b', p, 8); // 32 views, 4 pages
+  assert.equal(flagged(db, 'b'), true);
+});
+
+test('a real reader moving around the site is not', () => {
+  const { db, view } = fresh();
+  for (let i = 0; i < 15; i++) view('c', `/album/${i}`, i < 3 ? 2 : 1, 'https://www.google.com/');
+  assert.equal(flagged(db, 'c'), false);
+});
+
+test('many searches alone do not trip it', () => {
+  const { db, view } = fresh();
+  view('d', '/search', 25, 'https://www.google.com/');
+  view('d', '/album/1', 2, 'https://www.google.com/');
+  assert.equal(flagged(db, 'd'), false);
 });

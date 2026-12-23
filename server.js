@@ -1350,7 +1350,8 @@ let botRecheckRunning = false;
 // The old-Android-Chrome rule (Dec 15 2026) also runs once over the last 30
 // days, so the 60-day test numbers lose the scraper traffic already counted.
 // v2 (Dec 18 2026): also ancient browser IDs, sitemap/spam referrers, heavy IDs.
-const OLD_BROWSER_BACKFILL_KEY = 'bot_old_browser_backfill_v2';
+// v3 (Dec 22 2026): also visitors reloading the same few pages all day.
+const OLD_BROWSER_BACKFILL_KEY = 'bot_old_browser_backfill_v3';
 let botBackfillPending = false;
 function runBotRecheck() {
   if (botRecheckRunning) return;
