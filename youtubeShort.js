@@ -294,14 +294,23 @@ export async function checkAndPostShort() {
       return;
     }
 
-    const videoBuffer = await fs.readFile(result.outPath);
-    const { videoId, error: uploadError } = await uploadShort(videoBuffer, {
-      title: result.title,
-      description: result.description,
-      privacyStatus: 'public',
-    });
-    if (videoId) recordShortPosted(result.contentType, result.itemId);
-    else console.log('daily short rendered but upload failed:', uploadError);
+    const isTribute = result.contentType === 'in_memoriam_yt';
+    if (isTribute && !claimTribute(result.itemId)) {
+      console.log(`In Memoriam: ${result.title} is already posted or being posted - not uploading a second copy`);
+      return;
+    }
+    try {
+      const videoBuffer = await fs.readFile(result.outPath);
+      const { videoId, error: uploadError } = await uploadShort(videoBuffer, {
+        title: result.title,
+        description: result.description,
+        privacyStatus: 'public',
+      });
+      if (videoId) recordShortPosted(result.contentType, result.itemId);
+      else console.log('daily short rendered but upload failed:', uploadError);
+    } finally {
+      if (isTribute) releaseTribute(result.itemId);
+    }
   } catch (err) {
     console.error('daily short post check failed:', err.message);
   } finally {
@@ -354,4 +363,18 @@ export function tributeScript({ person, band, diedDate, role, note, bandCovers =
 }
 export function alreadyTributed(mbid) {
   return hasPostedAboutItem('in_memoriam_yt', mbid);
+}
+
+// Tributes being uploaded right now. Rendering takes a minute or more, so the
+// hourly poster and the manual /tribute route (or a browser re-sending a slow
+// request) could each pass alreadyTributed() and both upload - which is how
+// Frankie Valli went out twice. Claim just before uploading, release after.
+const tributesInFlight = new Set();
+export function claimTribute(mbid) {
+  if (tributesInFlight.has(mbid) || alreadyTributed(mbid)) return false;
+  tributesInFlight.add(mbid);
+  return true;
+}
+export function releaseTribute(mbid) {
+  tributesInFlight.delete(mbid);
 }

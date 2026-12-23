@@ -19,7 +19,7 @@ import { getUpcomingShows } from './seatgeek.js';
 import { searchSetlists } from './setlistfm.js';
 import { startSocialPoster } from './socialPoster.js';
 import { fork } from 'node:child_process';
-import { buildDailyShort, startYoutubePoster, renderShort, tributeScript, alreadyTributed, recordShortPosted } from './youtubeShort.js';
+import { buildDailyShort, startYoutubePoster, renderShort, tributeScript, alreadyTributed, claimTribute, releaseTribute, recordShortPosted } from './youtubeShort.js';
 import { setArtistLifespan, artistAlbumCoversForRetrospective, artistImages, isBotRequest, pruneOldBotViews, backfillInternalOnlyOnce } from './db.js';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { startWikidataDeathCheck, checkForDeaths } from './wikidataDeaths.js';
@@ -1741,8 +1741,13 @@ app.get('/admin/tribute', requireAnalyticsAuth, async (req, res) => {
     res.set('X-Tribute-For', `${local.name} (${personId})`);
     return res.download(result.outPath, `tribute-${local.name.replace(/[^a-z0-9]+/gi, '-')}.mp4`, cleanup);
   }
+  const privacyStatus = q.privacy === 'private' ? 'private' : 'public';
+  const claimed = privacyStatus === 'public' && !q.force;
+  if (claimed && !claimTribute(personId)) {
+    cleanup();
+    return res.json({ uploaded: false, reason: `A tribute for ${local.name} already went out or is uploading right now. Add force=1 to post another.` });
+  }
   try {
-    const privacyStatus = q.privacy === 'private' ? 'private' : 'public';
     const { videoId, error } = await uploadShort(fs.readFileSync(result.outPath), { title: result.title, description: result.description, privacyStatus });
     if (!videoId) return res.json({ uploaded: false, reason: `Upload failed: ${error}` });
     if (privacyStatus === 'public') {
@@ -1751,6 +1756,7 @@ app.get('/admin/tribute', requireAnalyticsAuth, async (req, res) => {
     }
     res.json({ uploaded: true, privacyStatus, title: result.title, narration: script.narration, watch: `https://youtube.com/shorts/${videoId}`, studio: `https://studio.youtube.com/video/${videoId}/edit` });
   } finally {
+    if (claimed) releaseTribute(personId);
     cleanup();
   }
 });
