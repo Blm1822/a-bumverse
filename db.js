@@ -1580,8 +1580,12 @@ function analyticsSummaryUncached() {
 
   const topSearches = db
     .prepare(
+      // Only searches someone typed into a search box (the 'search' event):
+      // crawlers following /search?q= links filled this list with credit
+      // strings like "Guitars Guitars acoustic Backing Vocals ..." (Dec 2026).
       `SELECT query, COUNT(*) as n FROM page_views
        WHERE created_at >= datetime('now', '-30 days') AND is_bot = 0 AND path = '/search' AND query IS NOT NULL AND query != ''
+         AND substr(query, 1, 100) IN (SELECT detail FROM events WHERE type = 'search' AND is_bot = 0 AND created_at >= datetime('now', '-31 days'))
        GROUP BY query ORDER BY n DESC LIMIT 15`
     )
     .all();
