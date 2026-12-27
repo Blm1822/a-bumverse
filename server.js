@@ -1351,7 +1351,8 @@ let botRecheckRunning = false;
 // days, so the 60-day test numbers lose the scraper traffic already counted.
 // v2 (Dec 18 2026): also ancient browser IDs, sitemap/spam referrers, heavy IDs.
 // v3 (Dec 22 2026): also visitors reloading the same few pages all day.
-const OLD_BROWSER_BACKFILL_KEY = 'bot_old_browser_backfill_v3';
+// v4 (Dec 26 2026): also visitors running 20+ /search pages in a day.
+const OLD_BROWSER_BACKFILL_KEY = 'bot_old_browser_backfill_v4';
 let botBackfillPending = false;
 function runBotRecheck() {
   if (botRecheckRunning) return;

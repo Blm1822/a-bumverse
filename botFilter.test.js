@@ -214,9 +214,15 @@ test('a real reader moving around the site is not', () => {
   assert.equal(flagged(db, 'c'), false);
 });
 
+test('one visitor loading /search 31 times in a day is a bot', () => {
+  const { db, view } = fresh();
+  view('e', '/search', 31);
+  assert.equal(flagged(db, 'e'), true);
+});
+
 test('many searches alone do not trip it', () => {
   const { db, view } = fresh();
-  view('d', '/search', 25, 'https://www.google.com/');
+  view('d', '/search', 18, 'https://www.google.com/');
   view('d', '/album/1', 2, 'https://www.google.com/');
   assert.equal(flagged(db, 'd'), false);
 });
