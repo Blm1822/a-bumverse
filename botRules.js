@@ -154,17 +154,24 @@ function addHeavyUserAgents(ids, q, since) {
 export const REPEAT_SAME_PAGE = 12;
 export const REPEAT_MIN_VIEWS = 20;
 export const REPEAT_VIEWS_PER_PAGE = 5;
+// Dec 26 2026: the same Mac "Edg/148" visitors were still top of "busiest
+// direct visitors" at 31 views of ONE page - /search with a new query each
+// time, which the rule above left out. Searches get a higher bar of their own.
+export const REPEAT_SEARCH_PAGE = 20;
 function addRepeatVisitors(ids, q, since) {
   const rows = q(`SELECT p.id FROM page_views p JOIN (
       SELECT visitor, day FROM (
         SELECT visitor, date(created_at) AS day, path, COUNT(*) AS n FROM page_views
-        WHERE created_at >= ? AND is_bot = 0 AND visitor IS NOT NULL AND path != '/search'
+        WHERE created_at >= ? AND is_bot = 0 AND visitor IS NOT NULL
         GROUP BY visitor, day, path
       ) GROUP BY visitor, day
-      HAVING MAX(n) > ? OR (SUM(n) >= ? AND SUM(n) >= ? * COUNT(*))
+      HAVING MAX(CASE WHEN path != '/search' THEN n END) > ?
+        OR MAX(CASE WHEN path = '/search' THEN n END) > ?
+        OR (SUM(CASE WHEN path != '/search' THEN n ELSE 0 END) >= ?
+            AND SUM(CASE WHEN path != '/search' THEN n ELSE 0 END) >= ? * SUM(CASE WHEN path != '/search' THEN 1 ELSE 0 END))
     ) v ON p.visitor = v.visitor AND date(p.created_at) = v.day
     WHERE p.created_at >= ? AND p.is_bot = 0`,
-    since, REPEAT_SAME_PAGE, REPEAT_MIN_VIEWS, REPEAT_VIEWS_PER_PAGE, since);
+    since, REPEAT_SAME_PAGE, REPEAT_SEARCH_PAGE, REPEAT_MIN_VIEWS, REPEAT_VIEWS_PER_PAGE, since);
   for (const r of rows) ids.add(r.id);
 }
 
