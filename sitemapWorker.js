@@ -16,7 +16,19 @@ const all = (sql, ...args) => db.prepare(sql).all(...args);
 const decadeCounts = () => all(`SELECT CAST(substr(release_date, 1, 3) || '0' AS INTEGER) as decade, COUNT(*) as n
   FROM albums WHERE release_date IS NOT NULL AND length(release_date) >= 4 GROUP BY decade ORDER BY decade ASC`);
 const genreCounts = (limit) => all('SELECT genre, COUNT(DISTINCT album_mbid) as n FROM album_genres GROUP BY genre ORDER BY n DESC, genre ASC LIMIT ?', limit);
-const sitemapArtists = () => all('SELECT mbid as id, substr(credits_fetched_at, 1, 10) as lastmod FROM artists');
+// People worth a search result: on 3+ albums (as the artist or credited on a
+// track), or with a bio. The rest are thin pages: they stay on the site but out
+// of the sitemap, and their pages say noindex (server.js thinPerson).
+const MIN_PERSON_ALBUMS = 3;
+export const sitemapArtistsSql = `WITH ap AS (
+    SELECT artist_mbid AS m, album_mbid AS al FROM album_artists
+    UNION
+    SELECT c.artist_mbid, t.album_mbid FROM track_credits c JOIN tracks t ON t.id = c.track_id WHERE c.artist_mbid IS NOT NULL
+  ), k AS (SELECT m, COUNT(*) AS n FROM ap GROUP BY m)
+  SELECT a.mbid AS id, substr(a.credits_fetched_at, 1, 10) AS lastmod
+  FROM artists a LEFT JOIN k ON k.m = a.mbid
+  WHERE COALESCE(k.n, 0) >= ? OR (a.bio IS NOT NULL AND a.bio != '')`;
+const sitemapArtists = () => all(sitemapArtistsSql, MIN_PERSON_ALBUMS);
 const sitemapAlbums = () => all('SELECT mbid as id, substr(added_at, 1, 10) as lastmod FROM albums');
 const sitemapSongs = () => all(`SELECT t.album_mbid as albumId, t.position as pos
   FROM tracks t JOIN track_credits c ON c.track_id = t.id
@@ -36,7 +48,9 @@ export function buildSitemapEntries(base) {
   // people whose full career was just filled in carry a lastmod, so Google re-reads them
   for (const a of sitemapArtists()) out.push({ loc: `${base}/artist/${a.id}`, lastmod: a.lastmod || null });
   for (const al of sitemapAlbums()) out.push({ loc: `${base}/album/${al.id}`, lastmod: al.lastmod || null });
-  for (const s of sitemapSongs()) out.push({ loc: `${base}/album/${s.albumId}/track/${encodeURIComponent(s.pos)}` });
+  // Song pages stay on the site but out of the sitemap (Dec 29 2026): Google was
+  // spending its visits on them instead of albums and people.
+  if (process.env.SITEMAP_SONGS === 'on') for (const s of sitemapSongs()) out.push({ loc: `${base}/album/${s.albumId}/track/${encodeURIComponent(s.pos)}` });
   return out;
 }
 

@@ -22,6 +22,7 @@ import { fork } from 'node:child_process';
 import { buildDailyShort, startYoutubePoster, renderShort, tributeScript, alreadyTributed, claimTribute, releaseTribute, recordShortPosted } from './youtubeShort.js';
 import { setArtistLifespan, artistAlbumCoversForRetrospective, artistImages, isBotRequest, pruneOldBotViews, backfillInternalOnlyOnce } from './db.js';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { isSearchEngine } from './botRules.js';
 import { startWikidataDeathCheck, checkForDeaths } from './wikidataDeaths.js';
 import { uploadShort } from './youtube.js';
 import { getArtistBio, looksMusical } from './wiki.js';
@@ -201,7 +202,9 @@ app.use((req, res, next) => {
   // The visitor gave up while this request waited its turn: don't build a page nobody will see.
   if (req.socket?.destroyed) return;
   if (req.method !== 'GET' || !PAGE_RE.test(req.path)) return next();
-  const crawler = isBotRequest(req.get('user-agent'), req.get('referer')) || (!req.get('referer') && !req.headers.cookie);
+  // Search engines are served like people: turning Google away is how pages drop out of search.
+  const searchEngine = isSearchEngine(req.get('user-agent'));
+  const crawler = !searchEngine && (isBotRequest(req.get('user-agent'), req.get('referer')) || (!req.get('referer') && !req.headers.cookie));
   if (lagMs > SHED_ALL_AT_MS || (crawler && lagMs > SHED_BOTS_AT_MS)) {
     shedCount++;
     res.set('Retry-After', '120');
@@ -216,7 +219,7 @@ app.use(rateLimit({
   limit: 30,
   standardHeaders: true,
   legacyHeaders: false,
-  skip: (req) => req.method !== 'GET' || !PAGE_RE.test(req.path),
+  skip: (req) => req.method !== 'GET' || !PAGE_RE.test(req.path) || isSearchEngine(req.get('user-agent')),
   message: 'Too many pages too fast. Please slow down and try again in a minute.',
 }));
 
@@ -1108,6 +1111,12 @@ app.get('/name/:name', async (req, res) => {
   res.redirect(302, `/search?q=${encodeURIComponent(name)}`);
 });
 
+// The same bar as the sitemap (sitemapWorker.js): on fewer than 3 albums and no bio.
+const THIN_PERSON_ALBUMS = 3;
+function thinPerson(artist, summary) {
+  return !artist.bio && Math.max(summary.nAlbums || 0, summary.nCredits || 0) < THIN_PERSON_ALBUMS;
+}
+
 app.get('/artist/:mbid', (req, res) => {
   logView(req, null);
   const artist = MBID_RE.test(req.params.mbid) ? getArtistLocal(req.params.mbid) : null;
@@ -1116,6 +1125,10 @@ app.get('/artist/:mbid', (req, res) => {
   // Most of the site's search impressions are people's names landing here, so the title,
   // description and server-rendered HTML lead with what this person did (credits.js).
   const summary = personSummary(artist);
+  // A person with one or two credits is a thin page; hundreds of thousands of them made
+  // Google judge the site low value (Search Console, Dec 29 2026: 321,841 pages
+  // "Discovered - currently not indexed"). Still visible and linked, just not indexed.
+  if (thinPerson(artist, summary)) res.set('X-Robots-Tag', 'noindex, follow');
   res.send(renderIndexWithMeta(req, {
     title: artist.name,
     description: personDescription(artist, summary),

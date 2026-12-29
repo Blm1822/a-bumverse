@@ -7,6 +7,13 @@
 // analytics/popularity signals, not any access control. No user-agent at
 // all is unusual for a real browser (default curl/wget/most scripts either
 // send none or an obviously non-browser one), so treat that as bot too.
+// The search engines that send visitors. They're still bots for the
+// analytics, but the site never turns them away for being busy or fast
+// (Dec 29 2026: Search Console showed 12,900 album and artist pages that
+// Google couldn't fetch because the busy valve answered 503).
+export const SEARCH_ENGINE_UA_RE = /Googlebot|Google-InspectionTool|GoogleOther|Storebot-Google|bingbot|DuckDuckBot|Applebot|YandexBot/i;
+export const isSearchEngine = (ua) => SEARCH_ENGINE_UA_RE.test(String(ua || ''));
+
 export const BOT_UA_RE = /bot|crawl|spider|slurp|facebookexternalhit|whatsapp|telegrambot|discordbot|headless|python-requests|scrapy|ahrefs|semrush|mj12bot|dotbot|petalbot|bytespider|ia_archiver|markdownworker|curl\/|wget\/|go-http-client|node-fetch|axios\//i;
 
 // Vulnerability/plugin scanners routinely spoof an ordinary browser user-agent
